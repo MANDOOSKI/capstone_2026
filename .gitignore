@@ -1,0 +1,7 @@
+/*
+!/.gitignore
+!/capstone/
+.env
+__pycahce__/
+node_modules/
+dist/
