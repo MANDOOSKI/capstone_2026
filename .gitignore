@@ -2,6 +2,6 @@
 !/.gitignore
 !/capstone/
 .env
-__pycahce__/
+__pycache__/
 node_modules/
 dist/
