@@ -36,6 +36,7 @@ const currentPage = () => location.hash.slice(1) || 'dashboard'
 export default function App() {
   const [page, setPage] = useState(currentPage)
   const [server, setServer] = useState('확인 중')
+  const [newAlerts, setNewAlerts] = useState(0)
 
   useEffect(() => {
     const onHash = () => setPage(currentPage())
@@ -46,6 +47,15 @@ export default function App() {
   useEffect(() => {
     fetch('/api/health').then((res) => (res.ok ? '정상' : '오류')).catch(() => '끊김').then(setServer)
   }, [])
+
+  // 미확인 경보 건수 (메뉴 이동 · 30초마다 갱신)
+  useEffect(() => {
+    const load = () => fetch('/api/alerts/summary').then((res) => (res.ok ? res.json() : null))
+      .then((s) => s && setNewAlerts(s.new_count)).catch(() => {})
+    load()
+    const timer = setInterval(load, 30000)
+    return () => clearInterval(timer)
+  }, [page])
 
   if (page === 'login') return <LoginPage />
 
@@ -73,7 +83,7 @@ export default function App() {
             <a key={k} href={'#' + k} className={k === key ? 'on' : undefined}
                aria-current={k === key ? 'page' : undefined}>
               {label}
-              {k === 'alerts' && <span className="b crit" style={{ marginLeft: 'auto' }}>7</span>}
+              {k === 'alerts' && newAlerts > 0 && <span className="b crit" style={{ marginLeft: 'auto' }}>{newAlerts}</span>}
             </a>
           ))}
         </nav>
