@@ -162,8 +162,11 @@ AUDIT_UPDATE = 'UPDATE'
 AUDIT_DELETE = 'DELETE'
 
 
-def audit(conn, menu, action, target_table, target_id, before, after, summary):
-    """호출한 쪽 트랜잭션 안에서 기록된다. 업무 변경이 롤백되면 이력도 함께 롤백."""
+def audit(conn, menu, action, target_table, target_id, before, after, summary, selflog=True):
+    """호출한 쪽 트랜잭션 안에서 기록된다. 업무 변경이 롤백되면 이력도 함께 롤백.
+
+    selflog: SIEM 자체 기록(event=admin_action)도 남길지. 커밋된 뒤에만 전송된다 (services.selflog).
+    """
     conn.execute(
         """
         INSERT INTO admin_audit_log (user_id, menu, action, target_table, target_id,
@@ -175,6 +178,13 @@ def audit(conn, menu, action, target_table, target_id, before, after, summary):
          jsonb(_json_safe(before)), jsonb(_json_safe(after)),
          truncate(summary, AUDIT_SUMMARY_MAX_LENGTH), client_ip()),
     )
+    if selflog:
+        from services import selflog as _selflog   # selflog 가 이 모듈을 import 하므로 지연 import
+        user = current_user(conn)
+        _selflog.record(conn, 'admin_action', user=user and user.get('login_id'), src_ip=client_ip(),
+                        role=user and user.get('role'), action=action, menu=menu,
+                        target=target_table if target_id is None else f'{target_table}:{target_id}',
+                        summary=truncate(summary, AUDIT_SUMMARY_MAX_LENGTH))
 
 
 def _json_safe(value):

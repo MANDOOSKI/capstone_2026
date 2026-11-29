@@ -47,10 +47,26 @@ def audit(action, target_id, before, after, summary):
     common_audit(get_db(), '수집 대상 관리', action, 'collect_target', target_id, before, after, summary)
 
 
+INTERNAL_TARGET = '시스템 내부 수집 대상은 변경할 수 없습니다'
+
+
+def self_target_name(conn):
+    """파서가 자동으로 만드는 SIEM 자체 기록용 내부 수집 대상 이름 (Q16). 08 적용 전이면 config 기본값.
+
+    이름을 바꾸거나 지우면 파서가 같은 이름으로 새로 만들어 혼란이 생기므로 웹에서는 숨기고 변경을 거절한다.
+    """
+    try:
+        return settings.get(conn, 'parse.self_target_name')
+    except KeyError:
+        return config_value('SELF_TARGET_NAME_DEFAULT')
+
+
 def validate(data, target_id=None):
     v = {c: data.get(c) for c in COLUMNS}
     if not v['name']:
         return None, 'name은 필수입니다'
+    if str(v['name']).strip() == self_target_name(get_db()):
+        return None, '이 이름은 시스템 내부 수집 대상이 사용합니다'
     try:
         ipaddress.ip_address(str(v['ip_address']))
     except ValueError:
@@ -131,7 +147,9 @@ def list_log_types():
 
 @bp.get('/collect-targets')
 def list_targets():
-    return jsonify(get_db().execute(SELECT_SQL + ' ORDER BY t.target_id').fetchall())
+    # 내부 대상은 수집 대상 화면에서 숨긴다 (로그 조회 대상 목록은 /api/logs/targets)
+    return jsonify(get_db().execute(SELECT_SQL + ' AND t.name <> %s ORDER BY t.target_id',
+                                    (self_target_name(get_db()),)).fetchall())
 
 
 @bp.get('/collect-targets/<int:target_id>')
@@ -165,6 +183,8 @@ def update_target(target_id):
     before = fetch_one(target_id)
     if before is None:
         return jsonify(error='수집 대상이 없습니다'), 404
+    if before['name'] == self_target_name(get_db()):
+        return jsonify(error=INTERNAL_TARGET), 400
     v, err = validate(request.get_json(silent=True) or {}, target_id)
     if err:
         return jsonify(error=err), 400
@@ -183,6 +203,8 @@ def delete_target(target_id):
     before = fetch_one(target_id)
     if before is None:
         return jsonify(error='수집 대상이 없습니다'), 404
+    if before['name'] == self_target_name(get_db()):
+        return jsonify(error=INTERNAL_TARGET), 400
     get_db().execute(
         'UPDATE collect_target SET deleted_at = now(), is_active = FALSE WHERE target_id = %s',
         (target_id,))

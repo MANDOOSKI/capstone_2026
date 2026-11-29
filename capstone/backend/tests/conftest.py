@@ -17,6 +17,7 @@ if TEST_DB == PROD_DB:
 # config.py 는 import 시점에 환경변수를 읽는다 -> run import 전에 설정
 os.environ['DB_NAME'] = TEST_DB
 os.environ['DETECTION_ENABLED'] = '0'
+os.environ['SIREN_SYSLOG_ENABLED'] = '0'   # 테스트 중 SIEM 자체 기록이 실제 syslog(-> 운영 DB)로 나가지 않게
 
 import pytest  # noqa: E402
 

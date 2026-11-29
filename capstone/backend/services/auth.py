@@ -22,7 +22,7 @@ from datetime import timedelta
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-from services import settings
+from services import selflog, settings
 from services.common import audit, config_value, iso, now_utc, truncate
 
 MENU = '인증 관리'
@@ -240,6 +240,7 @@ def login(conn, login_id, password, ip, user_agent, old_token=None):
         _history(conn, uid, login_id, ip, 'FAIL', reason)
         locked_until = _ghost_fail(conn, login_id)
         if locked_until:
+            _record_locked(conn, login_id, ip)
             return 423, _locked_body(locked_until), None   # 계정이 없으므로 LOCK 감사로그는 없음
         return 401, {'error': GENERIC_FAIL}, None
 
@@ -262,7 +263,7 @@ def login(conn, login_id, password, ip, user_agent, old_token=None):
         """, (new_hash, user['user_id']))
     revoke_token(conn, old_token)   # 세션 고정 방지: 들고 온 이전 세션은 폐기
     token = create_session(conn, user['user_id'], ip, user_agent)
-    _history(conn, user['user_id'], login_id, ip, 'SUCCESS', None)
+    _history(conn, user['user_id'], login_id, ip, 'SUCCESS', None, role=user['role'])
     session = authenticate(conn, token, ip, background=True)
     return 200, me(session), token
 
@@ -284,9 +285,11 @@ def _login_failed(conn, user, ip):
          WHERE user_id = %s RETURNING locked_until
         """, (minutes, user['user_id'])).fetchone()['locked_until']
     # 시스템 자동 작업 → 작업자 NULL (로그인 요청에서는 g.auth_user 가 None 으로 설정돼 있다)
+    # 자체 기록은 admin_action 대신 account_locked 만 남긴다 (가짜 잠금과 구분되지 않게)
     audit(conn, MENU, 'LOCK', 'admin_user', user['user_id'], None,
           {'locked_until': locked_until, 'failed_count': count},
-          f"로그인 {count}회 연속 실패로 '{user['login_id']}' 계정 {minutes}분 로그인 제한")
+          f"로그인 {count}회 연속 실패로 '{user['login_id']}' 계정 {minutes}분 로그인 제한", selflog=False)
+    _record_locked(conn, user['login_id'], ip)
     return 423, _locked_body(locked_until), None
 
 
@@ -332,12 +335,26 @@ def _locked_body(locked_until):
             'locked_until': iso(locked_until)}
 
 
-def _history(conn, user_id, login_id, ip, result, fail_reason):
+def _history(conn, user_id, login_id, ip, result, fail_reason, role=None):
     conn.execute(
         """
         INSERT INTO login_history (user_id, input_login_id, client_ip, result, fail_reason)
         VALUES (%s, %s, %s::inet, %s, %s)
         """, (user_id, truncate(login_id, LOGIN_ID_MAX_LENGTH), ip, result, fail_reason))
+    # SIEM 자체 기록 (Q6). 잠금 중 시도는 계정 유무와 관계없이 reason=LOCKED (존재 여부 노출 방지)
+    login_id = truncate(login_id, LOGIN_ID_MAX_LENGTH)
+    if result == 'SUCCESS':
+        selflog.record(conn, 'login_success', user=login_id, src_ip=ip, role=role)
+    elif result in ('FAIL', 'LOCKED'):
+        selflog.record(conn, 'login_failed', selflog.WARNING, user=login_id, src_ip=ip,
+                       reason='LOCKED' if result == 'LOCKED' else fail_reason)
+    elif result == 'LOGOUT':
+        selflog.record(conn, 'logout', user=login_id, src_ip=ip, reason=fail_reason)
+
+
+def _record_locked(conn, login_id, ip):
+    """잠금 발생. 실제 계정 · 가짜 잠금(없는 ID · 비활성)이 같은 형식이어야 한다."""
+    selflog.record(conn, 'account_locked', selflog.WARNING, user=truncate(login_id, LOGIN_ID_MAX_LENGTH), src_ip=ip)
 
 
 # ───────────── 비밀번호 변경 (No 20–22) ─────────────

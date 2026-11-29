@@ -17,7 +17,7 @@ from flask import Blueprint, jsonify, request
 from psycopg import errors
 
 from database.db import get_db
-from routes.collect_target import cron_error
+from routes.collect_target import INTERNAL_TARGET, cron_error, self_target_name
 from services import settings
 from services.common import (KST, ApiError, audit, config_value, current_user_id, iso,
                              register_error_handlers, require_writable)
@@ -49,6 +49,17 @@ def int_arg(name, default):
         return int(v)
     except ValueError:
         raise ApiError.bad_request(f'{name} 값은 숫자여야 합니다.') from None
+
+
+MAX_OFFSET = 10 ** 6   # page * size 상한. 큰 OFFSET 으로 DB 를 오래 훑게 하는 요청 차단 (보안점검 L4)
+
+
+def page_args():
+    """(page, size). size 1~200, page * size 가 MAX_OFFSET 를 넘으면 400."""
+    page, size = max(int_arg('page', 0), 0), min(max(int_arg('size', 50), 1), 200)
+    if page * size > MAX_OFFSET:
+        raise ApiError.bad_request('페이지 범위를 벗어났습니다. 조건을 좁혀 주세요.')
+    return page, size
 
 
 def date_arg(name, label, default=None):
@@ -85,6 +96,8 @@ def upload(target_id):
         ' WHERE target_id = %s AND deleted_at IS NULL', (target_id,)).fetchone()
     if target is None:
         raise ApiError.not_found('수집 대상')
+    if target['name'] == self_target_name(conn):
+        raise ApiError.bad_request(INTERNAL_TARGET)
     if not target['is_active']:
         raise ApiError.bad_request('비활성 수집 대상에는 업로드할 수 없습니다.')
 
@@ -193,28 +206,38 @@ def _discard(conn, path, created):
 # ───────────── 수집 상태 (No 45–49) ─────────────
 
 def _message(s):
-    """service_status.message(JSON 문자열) → dict. 수집기가 없거나 형식이 깨졌으면 빈 dict."""
+    """service_status.message(JSON 문자열 또는 JSONB) → dict. 서비스가 없거나 형식이 깨졌으면 빈 dict."""
+    if isinstance(s, dict):
+        return s
     try:
         m = json.loads(s or '')
-    except ValueError:
+    except (TypeError, ValueError):
         return {}
     return m if isinstance(m, dict) else {}
+
+
+def service_state(conn, code, stale_sec):
+    """service_status 한 행 → {status, last_heartbeat_at, message, alive}. 행이 없으면 alive=False.
+
+    alive: 마지막 heartbeat 가 stale_sec 이내 (DB 시계 기준). 수집기(COLLECTOR) · 파서(PARSER) 공용.
+    """
+    row = conn.execute(
+        """
+        SELECT status, last_heartbeat_at, message,
+               now() - last_heartbeat_at <= make_interval(secs => %s) AS alive
+          FROM service_status WHERE service_code = %s
+        """, (stale_sec, code)).fetchone()
+    if row is None:
+        return {'status': None, 'last_heartbeat_at': None, 'message': {}, 'alive': False}
+    return {'status': row['status'], 'last_heartbeat_at': iso(row['last_heartbeat_at']),
+            'message': _message(row['message']), 'alive': bool(row['alive'])}
 
 
 @bp.get('/collect/status')
 def collect_status():
     conn = get_db()
     stale = int(settings.get(conn, 'collect.heartbeat_stale_sec'))
-    row = conn.execute(
-        """
-        SELECT status, last_heartbeat_at, message,
-               now() - last_heartbeat_at <= make_interval(secs => %s) AS alive
-          FROM service_status WHERE service_code = 'COLLECTOR'
-        """, (stale,)).fetchone()
-    collector = {'status': None, 'last_heartbeat_at': None, 'message': {}, 'alive': False}
-    if row:
-        collector = {'status': row['status'], 'last_heartbeat_at': iso(row['last_heartbeat_at']),
-                     'message': _message(row['message']), 'alive': bool(row['alive'])}
+    collector = service_state(conn, 'COLLECTOR', stale)
     # rest_token_prefix: 등록 폼의 인증 참조 이름 형식 안내용
     return jsonify(collector=collector, stale_sec=stale, rest_token_prefix=config_value('REST_TOKEN_PREFIX'))
 
@@ -230,10 +253,10 @@ def collect_stats():
                coalesce(sum(j.duplicate_count), 0) AS duplicate_count
           FROM collect_target t
           LEFT JOIN collect_job j ON j.target_id = t.target_id AND j.started_at >= %s AND j.started_at < %s
-         WHERE t.deleted_at IS NULL
+         WHERE t.deleted_at IS NULL AND t.name <> %s   -- 내부 대상(SIEM 자체 기록)은 수집 통계에서 제외
          GROUP BY t.target_id
          ORDER BY t.target_id
-        """, (start, end)).fetchall()
+        """, (start, end, self_target_name(get_db()))).fetchall()
     return jsonify([r | {'last_collected_at': iso(r['last_collected_at'])} for r in rows])
 
 
@@ -253,7 +276,7 @@ def _jobs(failed_only):
         clauses.append('j.target_id = %s')
         args.append(target_id)
     where = (' WHERE ' + ' AND '.join(clauses)) if clauses else ''
-    page, size = max(int_arg('page', 0), 0), min(max(int_arg('size', 50), 1), 200)
+    page, size = page_args()
     conn = get_db()
     total = conn.execute(f'SELECT count(*) AS n FROM collect_job j{where}', args).fetchone()['n']
     rows = conn.execute(

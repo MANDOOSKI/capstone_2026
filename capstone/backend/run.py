@@ -8,6 +8,7 @@ from routes.auth import bp as auth_bp, register_cli
 from routes.frontend import bp as frontend_bp
 from routes.collect_target import bp as collect_target_bp
 from routes.collect import bp as collect_bp
+from routes.logs import bp as logs_bp
 from routes.detection_rule import bp as detection_rule_bp
 from routes.threat_event import bp as threat_event_bp
 from routes.alert import bp as alert_bp
@@ -28,6 +29,7 @@ def create_app():
     app.register_blueprint(frontend_bp)
     app.register_blueprint(collect_target_bp)
     app.register_blueprint(collect_bp)
+    app.register_blueprint(logs_bp)
     # 5. 보안 위협 탐지 및 경보 관리
     app.register_blueprint(detection_rule_bp)
     app.register_blueprint(threat_event_bp)

@@ -82,3 +82,25 @@ class Config:
     REST_ALLOWED_PRIVATE = os.environ.get('REST_ALLOWED_PRIVATE', '')
     # 수집기가 업로드 처리 대기 작업(collect_job MANUAL)을 확인하는 주기(초)
     UPLOAD_POLL_SEC = float(os.environ.get('UPLOAD_POLL_SEC', '2'))
+
+    # 영역 3 웹 (로그 조회 · SIEM 자체 기록)
+    # 원본 로그 검색 결과 전체 상한(건). 넘으면 앞부분만 보여 주고 조건을 좁히도록 안내
+    RAW_SEARCH_MAX_ROWS = int(os.environ.get('RAW_SEARCH_MAX_ROWS', '1000'))
+    # SIEM 자체 기록(로그인 · 잠금 · 로그아웃 · 관리자 작업)을 로컬 syslog(authpriv)로 남길지 · 프로그램 이름(ident)
+    SIREN_SYSLOG_ENABLED = os.environ.get('SIREN_SYSLOG_ENABLED', '1') == '1'
+    SIREN_SYSLOG_IDENT = os.environ.get('SIREN_SYSLOG_IDENT', 'siren')
+    # 자체 기록 전송 대기 큐 최대 건수. 가득 차면 버리고 건수만 센다 (요청은 기다리지 않음)
+    SELFLOG_QUEUE_MAX = int(os.environ.get('SELFLOG_QUEUE_MAX', '1000'))
+    # 로그 조회 목록 쿼리 시간 상한(ms). 넘으면 400 (기간을 줄이거나 조건 추가 안내)
+    LOGS_QUERY_TIMEOUT_MS = int(os.environ.get('LOGS_QUERY_TIMEOUT_MS', '5000'))
+    # SIEM 자체 기록용 내부 수집 대상 이름의 기본값. 실제 값은 system_setting parse.self_target_name (없을 때만 이 값)
+    SELF_TARGET_NAME_DEFAULT = 'SIEM 자체 기록'
+
+    # ───── 파서 (python -m parser) ─────
+    # raw_log(PENDING) 를 한 번에 가져와 파싱하는 건수 · 대기 행이 없을 때 다시 확인하는 주기(초)
+    PARSE_BATCH_SIZE = int(os.environ.get('PARSE_BATCH_SIZE', '500'))
+    PARSE_POLL_SEC = float(os.environ.get('PARSE_POLL_SEC', '1'))
+    # 규칙 정규식을 대 보는 본문 앞 길이(글자). 정규식 비용 상한 (넘는 부분은 매칭 · 추출하지 않음)
+    PARSE_MATCH_MAX_BYTES = int(os.environ.get('PARSE_MATCH_MAX_BYTES', '2048'))
+    # 처리 도중 파서가 종료된 회차가 이 횟수를 넘은 원본 로그는 FAIL(반복 처리 실패)로 건너뜀
+    PARSE_MAX_INFLIGHT_RETRY = int(os.environ.get('PARSE_MAX_INFLIGHT_RETRY', '3'))

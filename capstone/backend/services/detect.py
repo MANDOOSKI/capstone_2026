@@ -236,7 +236,7 @@ class DetectionEngine:
                 continue
             evidence = {"cond": rules.describe(r, rule.conditions), "observed": _observed(rule, v)}
             threats.create(conn, r, key, [e], _title(r, key, None), evidence)
-            last_in_batch[key] = e["event_time"]
+            last_in_batch[key] = min(e["event_time"], now_utc())  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
             created += 1
         return created
 
@@ -272,7 +272,7 @@ class DetectionEngine:
             observed = f"{count}회 / {rules.window_text(r['time_window_sec'])}"
             evidence = {"cond": rules.describe(r, rule.conditions), "observed": observed}
             threats.create(conn, r, key, in_window, _title(r, key, observed), evidence)
-            last_in_batch[key] = latest
+            last_in_batch[key] = min(latest, now_utc())  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
             created += 1
         return created
 

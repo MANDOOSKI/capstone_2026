@@ -70,7 +70,8 @@ def detected_since(conn, rule_id, group_key, since):
         """
         SELECT EXISTS (SELECT 1 FROM threat_event
                         WHERE rule_id = %s AND group_key IS NOT DISTINCT FROM %s::varchar
-                          AND last_event_time >= %s) AS b
+                          -- 보안점검 H2: 원문 시각이 미래(위조)여도 탐지 시각 이후 이벤트까지 덮은 것으로 치지 않음
+                          AND LEAST(last_event_time, detected_at) >= %s) AS b
         """, (rule_id, truncate(group_key, 200), since)).fetchone()["b"]
 
 
