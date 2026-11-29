@@ -1,8 +1,34 @@
-// 인증 백엔드 연동 전: 로그인 버튼은 대시보드로 이동만 한다. showError는 인증 실패 시 표시.
-export default function LoginPage({ showError = false }) {
-  function submit(e) {
+import { useEffect, useState } from 'react'
+import { api, takeSession } from '../api.js'
+
+const alertBox = { background: '#2A1416', border: '1px solid #5C2328', color: '#FFB3B3', borderRadius: 8, padding: '10px 12px', fontSize: 13, lineHeight: 1.5 }
+const infoBox = { background: '#14202A', border: '1px solid #23405C', color: '#B3D4FF', borderRadius: 8, padding: '10px 12px', fontSize: 13, lineHeight: 1.5 }
+
+export default function LoginPage({ policy }) {
+  const [loginId, setLoginId] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')   // 만료 · 로그아웃 안내
+
+  useEffect(() => {
+    // StrictMode에서 초기화 함수가 두 번 불려도 메시지를 잃지 않도록 effect에서 꺼낸다
+    const msg = takeSession('loginMessage')
+    if (msg) setNotice(msg)
+  }, [])
+
+  async function submit(e) {
     e.preventDefault()
-    location.hash = 'dashboard'
+    setBusy(true)
+    setError('')
+    try {
+      await api('/auth/login', { method: 'POST', body: { login_id: loginId, password } })
+      location.hash = takeSession('returnTo') || 'dashboard'
+    } catch (err) {
+      setError({ message: err.message, status: err.status })
+      setPassword('')
+      setBusy(false)
+    }
   }
 
   return (
@@ -24,19 +50,25 @@ export default function LoginPage({ showError = false }) {
         <form className="card" style={{ borderRadius: 12, padding: 28, display: 'flex', flexDirection: 'column', gap: 16 }}
               onSubmit={submit}>
           <div className="field"><label htmlFor="uid">관리자 ID</label>
-            <input id="uid" type="text" autoComplete="username" style={{ minHeight: 44 }} /></div>
+            <input id="uid" type="text" autoComplete="username" required style={{ minHeight: 44 }}
+                   value={loginId} onChange={(e) => setLoginId(e.target.value)} /></div>
           <div className="field"><label htmlFor="upw">비밀번호</label>
-            <input id="upw" type="password" autoComplete="current-password" style={{ minHeight: 44 }} /></div>
-          {showError && (
-            <div role="alert" style={{ background: '#2A1416', border: '1px solid #5C2328', color: '#FFB3B3', borderRadius: 8, padding: '10px 12px', fontSize: 13, lineHeight: 1.5 }}>
-              아이디 또는 비밀번호가 올바르지 않습니다.<br />
-              <span style={{ color: '#E8A3A3' }}>[N]회 연속 실패 시 [M]분간 로그인이 제한됩니다.</span>
+            <input id="upw" type="password" autoComplete="current-password" required style={{ minHeight: 44 }}
+                   value={password} onChange={(e) => setPassword(e.target.value)} /></div>
+          {notice && !error && <div role="status" style={infoBox}>{notice}</div>}
+          {error && (
+            <div role="alert" style={alertBox}>
+              {error.message}
+              {error.status === 401 && policy && (<><br />
+                <span style={{ color: '#E8A3A3' }}>{policy.lock_fail_count}회 연속 실패 시 {policy.lock_minutes}분간 로그인이 제한됩니다.</span></>)}
             </div>
           )}
-          <button type="submit" className="btn pri" style={{ minHeight: 46, fontWeight: 600 }}>로그인</button>
+          <button type="submit" className="btn pri" style={{ minHeight: 46, fontWeight: 600 }} disabled={busy}>
+            {busy ? '로그인 중…' : '로그인'}
+          </button>
         </form>
         <div className="muted" style={{ textAlign: 'center', fontSize: 12, lineHeight: 1.6 }}>
-          비밀번호는 Argon2id/bcrypt 해시로만 저장됩니다.<br />[N]분 동안 활동이 없으면 자동 로그아웃됩니다.
+          비밀번호는 Argon2id/bcrypt 해시로만 저장됩니다.{policy && <><br />{policy.session_idle_min}분 동안 활동이 없으면 자동 로그아웃됩니다.</>}
         </div>
       </div>
     </div>

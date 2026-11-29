@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 import psycopg
-from flask import current_app, g, has_request_context, jsonify, request
+from flask import current_app, g, has_app_context, has_request_context, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from database.db import jsonb
@@ -118,15 +118,25 @@ def current_user(conn):
     return user
 
 
+def config_value(key):
+    """앱 설정값(config.Config). 앱 컨텍스트 밖(테스트 픽스처 · 백그라운드 스레드)에서는 Config 클래스 값."""
+    if has_app_context():
+        return current_app.config[key]
+    from config import Config
+    return getattr(Config, key)
+
+
 def current_user_id(conn):
     user = current_user(conn)
     return None if user is None else user['user_id']
 
 
 def require_writable(conn):
-    """VIEWER(조회 전용) 역할은 등록 · 수정 · 처리 불가 (코드 정의: admin_user.role)."""
+    """VIEWER(조회 전용) 역할은 등록 · 수정 · 처리 불가 (코드 정의: admin_user.role). 사용자 불명이면 거부."""
     user = current_user(conn)
-    if user is not None and user['role'] == 'VIEWER':
+    if user is None:
+        raise ApiError(401, '로그인이 필요합니다.')
+    if user['role'] == 'VIEWER':
         raise ApiError(403, '조회 전용 계정은 변경할 수 없습니다.')
 
 
@@ -136,6 +146,8 @@ def client_ip():
 
 
 # ───────────── 관리자 작업 이력 (TB_04, INSERT 전용) ─────────────
+# admin_audit_log.summary DDL 컬럼 길이와 같아야 함. 테스트가 검증
+AUDIT_SUMMARY_MAX_LENGTH = 500
 AUDIT_CREATE = 'CREATE'
 AUDIT_UPDATE = 'UPDATE'
 AUDIT_DELETE = 'DELETE'
@@ -152,7 +164,7 @@ def audit(conn, menu, action, target_table, target_id, before, after, summary):
         (current_user_id(conn), menu, action, target_table,
          None if target_id is None else str(target_id),
          jsonb(_json_safe(before)), jsonb(_json_safe(after)),
-         truncate(summary, 500), client_ip()),
+         truncate(summary, AUDIT_SUMMARY_MAX_LENGTH), client_ip()),
     )
 
 

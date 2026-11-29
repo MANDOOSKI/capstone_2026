@@ -4,6 +4,7 @@ from flask import Flask
 from config import Config
 from database import db
 from routes.main import bp as main_bp
+from routes.auth import bp as auth_bp, register_cli
 from routes.frontend import bp as frontend_bp
 from routes.collect_target import bp as collect_target_bp
 from routes.detection_rule import bp as detection_rule_bp
@@ -19,6 +20,9 @@ def create_app():
     app = Flask(__name__, static_folder=FRONTEND_DIST, static_url_path='')
     app.config.from_object(Config)
     db.init_app(app)
+    # 1. 로그인 및 인증 관리 (전역 인증 가드 포함 — /api/* 로그인 필수)
+    app.register_blueprint(auth_bp)
+    register_cli(app)
     app.register_blueprint(main_bp)
     app.register_blueprint(frontend_bp)
     app.register_blueprint(collect_target_bp)
@@ -37,4 +41,4 @@ def create_app():
 app = create_app()
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=31345, debug=True)
+    app.run(host=app.config['APP_HOST'], port=app.config['APP_PORT'], debug=app.config['APP_DEBUG'])

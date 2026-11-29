@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { api } from '../api.js'
 
 const SEVERITIES = [
   { code: 'CRITICAL', label: 'Critical', cls: 'crit' },
@@ -25,14 +26,6 @@ const EMPTY_FORM = {
 const sev = (code) => SEVERITIES.find((s) => s.code === code) ?? { label: code, cls: 'info' }
 const methodName = (code) => METHODS.find((m) => m.code === code)?.label ?? code
 const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
-
-async function api(path, options = {}) {
-  const res = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json' } })
-  if (res.status === 204) return null
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error ?? '요청에 실패했습니다')
-  return data
-}
 
 const twoCol = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }
 

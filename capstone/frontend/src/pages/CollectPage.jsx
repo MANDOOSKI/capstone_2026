@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { api } from '../api.js'
 
 const METHODS = [
   { code: 'SYSLOG', label: 'Syslog 수신', short: 'Syslog' },
@@ -14,14 +15,6 @@ function stateOf(t) {
   if (!t.is_active) return { label: '중지', cls: 'info' }
   if (t.collect_method === 'FILE_UPLOAD') return { label: '수동', cls: 'info' }
   return { label: '활성', cls: 'ok' }
-}
-
-async function api(path, options = {}) {
-  const res = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json' } })
-  if (res.status === 204) return null
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error ?? '요청에 실패했습니다')
-  return data
 }
 
 export default function CollectPage() {

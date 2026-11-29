@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { api } from '../api.js'
 
 const SEVERITIES = [
   { code: 'CRITICAL', label: 'Critical', cls: 'crit' },
@@ -17,14 +18,6 @@ const PAGE_SIZE = 50
 
 const sev = (code) => SEVERITIES.find((s) => s.code === code) ?? { label: code, cls: 'info' }
 const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
-
-async function api(path, options = {}) {
-  const res = await fetch('/api' + path, { ...options, headers: { 'Content-Type': 'application/json' } })
-  if (res.status === 204) return null
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error ?? '요청에 실패했습니다')
-  return data
-}
 
 export default function AlertsPage() {
   const [filter, setFilter] = useState('all')          // all | NEW | ACK | RESOLVED | fp
