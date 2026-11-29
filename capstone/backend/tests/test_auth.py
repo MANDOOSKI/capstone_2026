@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 import run
-from conftest import (cookie, do_login, get_user, history, lock_n, pad, pw_max, pw_min, session_row,
+from conftest import (uniq_ip, cookie, do_login, get_user, history, lock_n, pad, pw_max, pw_min, session_row,
                       setting)
 from services import auth
 
@@ -378,7 +378,7 @@ def test_operator_recorded(logged, db):  # 작업자 기록
     client, u = logged
     name = 't-' + uuid.uuid4().hex[:10]
     r = client.post('/api/collect-targets', json={
-        'name': name, 'ip_address': '192.0.2.10', 'log_type_code': 'AUTH',
+        'name': name, 'ip_address': uniq_ip(), 'log_type_code': 'AUTH',
         'collect_method': 'SYSLOG', 'syslog_protocol': 'UDP'})
     assert r.status_code in (200, 201), r.json
     t = db.execute('SELECT target_id, created_by FROM collect_target WHERE name=%s', (name,)).fetchone()

@@ -8,7 +8,7 @@ import pytest
 from flask import g
 
 import run
-from conftest import cookie, do_login, get_user, history, lock_n, pad, pw_max, setting
+from conftest import uniq_ip, cookie, do_login, get_user, history, lock_n, pad, pw_max, setting
 from database.db import connect
 from services import auth, settings
 from services.common import AUDIT_SUMMARY_MAX_LENGTH
@@ -134,7 +134,7 @@ def test_hash_slots_exhausted_returns_429(app, client, mk_user, db):  # Q19
 def test_viewer_collect_target_writes_403(app, mk_user):  # M2
     c = app.test_client()
     do_login(c, mk_user('VIEWER'))
-    body = {'name': 't-' + uuid.uuid4().hex[:8], 'ip_address': '192.0.2.10', 'log_type_code': 'AUTH',
+    body = {'name': 't-' + uuid.uuid4().hex[:8], 'ip_address': uniq_ip(), 'log_type_code': 'AUTH',
             'collect_method': 'SYSLOG', 'syslog_protocol': 'UDP'}
     assert c.post('/api/collect-targets', json=body).status_code == 403
     assert c.put('/api/collect-targets/999999999', json=body).status_code == 403
@@ -256,11 +256,11 @@ def test_syslog_default_port(logged, db):
     client, _ = logged
     name = 't-' + uuid.uuid4().hex[:10]
     r = client.post('/api/collect-targets', json={
-        'name': name, 'ip_address': '192.0.2.11', 'log_type_code': 'AUTH',
+        'name': name, 'ip_address': uniq_ip(), 'log_type_code': 'AUTH',
         'collect_method': 'SYSLOG', 'syslog_protocol': 'UDP'})
     assert r.status_code == 201, r.json
     assert r.json['syslog_port'] == int(setting('collect.syslog_default_port'))
     explicit = client.post('/api/collect-targets', json={
-        'name': name + 'e', 'ip_address': '192.0.2.12', 'log_type_code': 'AUTH',
+        'name': name + 'e', 'ip_address': uniq_ip(), 'log_type_code': 'AUTH',
         'collect_method': 'SYSLOG', 'syslog_protocol': 'UDP', 'syslog_port': 5514})
     assert explicit.status_code == 201 and explicit.json['syslog_port'] == 5514

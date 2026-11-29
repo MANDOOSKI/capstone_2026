@@ -4,9 +4,11 @@
 - /api/* 는 로그인 필수. 예외: GET /api/health, GET /api/auth/policy, POST /api/auth/login, POST /api/auth/logout
 - /api/dev/* 는 ADMIN 만
 - 변경 요청(POST/PUT/PATCH/DELETE): Origin 이 있으면 자기 호스트여야 하고, DELETE 외에는 JSON 본문만 받는다
+  (예외: MULTIPART_PATHS 의 파일 업로드는 multipart 허용, 대신 Origin 필수)
 - 요청 헤더 X-Background: 1 (자동 폴링)은 세션 활동으로 치지 않는다
 """
 import functools
+import re
 import threading
 from urllib.parse import urlsplit
 
@@ -27,6 +29,14 @@ PUBLIC = {
     ('POST', '/api/auth/logout'),
 }
 MUTATING = {'POST', 'PUT', 'PATCH', 'DELETE'}
+# JSON 대신 multipart/form-data 를 받는 경로 (파일 업로드 No 41). 정확히 일치하는 경로만 허용한다.
+# 로그인 필수 · Origin 검사는 그대로 적용되고, 본문 상한은 해당 라우트가 요청별로 올린다 (routes/collect.py)
+MULTIPART_PATHS = (('POST', re.compile(r'/api/collect-targets/[0-9]+/uploads')),)
+
+
+def _multipart_allowed():
+    return request.mimetype == 'multipart/form-data' and any(
+        request.method == m and p.fullmatch(request.path) for m, p in MULTIPART_PATHS)
 
 
 def _cookie_name():
@@ -69,7 +79,12 @@ def guard():
         origin = request.headers.get('Origin')
         if origin is not None and urlsplit(origin).netloc != request.host:
             return jsonify(error='허용되지 않은 요청 출처입니다.'), 403
-        if request.method != 'DELETE' and request.mimetype != 'application/json':
+        if _multipart_allowed():
+            # multipart 는 교차 출처 <form> 이 사전 요청(preflight) 없이 보낼 수 있는 형식이라 JSON 강제의
+            # CSRF 방어가 빠진다. 대신 Origin 헤더를 필수로 받는다 (브라우저는 POST 에 항상 Origin 을 붙인다)
+            if origin is None:
+                return jsonify(error='허용되지 않은 요청 출처입니다.'), 403
+        elif request.method != 'DELETE' and request.mimetype != 'application/json':
             return jsonify(error='JSON 형식으로 요청하세요.'), 415
     if (request.method, request.path) in PUBLIC:
         g.auth_user = None

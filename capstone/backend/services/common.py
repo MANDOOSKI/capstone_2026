@@ -140,6 +140,15 @@ def require_writable(conn):
         raise ApiError(403, '조회 전용 계정은 변경할 수 없습니다.')
 
 
+def require_admin(conn):
+    """설정 변경(수집 대상 · 시스템 설정 등)은 ADMIN 만 (Q15). ADMIN 이 아니거나 사용자 불명이면 거부 (fail-closed)."""
+    user = current_user(conn)
+    if user is None:
+        raise ApiError(401, '로그인이 필요합니다.')
+    if user['role'] != 'ADMIN':
+        raise ApiError(403, '관리자(ADMIN)만 변경할 수 있습니다.')
+
+
 def client_ip():
     """요청 IP (admin_audit_log.client_ip). 요청 밖(탐지 스레드)에서는 None."""
     return request.remote_addr if has_request_context() else None

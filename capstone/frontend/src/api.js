@@ -1,10 +1,12 @@
 // 공통 API 래퍼. body는 객체 또는 JSON 문자열. background면 세션 활동으로 치지 않는다(자동 폴링용).
-export async function api(path, { method = 'GET', body, background = false } = {}) {
-  const headers = { 'Content-Type': 'application/json' }
+// form(FormData)을 주면 multipart로 보낸다(파일 업로드). Content-Type은 브라우저가 boundary와 함께 붙인다
+export async function api(path, { method = 'GET', body, background = false, form } = {}) {
+  const headers = form ? {} : { 'Content-Type': 'application/json' }
   if (background) headers['X-Background'] = '1'
+  if (form) body = form
   // 서버는 POST/PUT/PATCH에 JSON 본문을 요구한다(없으면 415)
-  if (body === undefined && ['POST', 'PUT', 'PATCH'].includes(method)) body = {}
-  if (body !== undefined && typeof body !== 'string') body = JSON.stringify(body)
+  else if (body === undefined && ['POST', 'PUT', 'PATCH'].includes(method)) body = {}
+  if (body !== undefined && !form && typeof body !== 'string') body = JSON.stringify(body)
 
   const res = await fetch('/api' + path, { method, headers, body })
   if (res.status === 204) return null

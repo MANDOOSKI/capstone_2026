@@ -4,3 +4,5 @@ python-dotenv>=1.0
 # Windows에는 시간대 DB가 없어 Asia/Seoul(KST) 계산에 필요
 tzdata>=2024.1
 argon2-cffi>=23.1
+# REST API 수집 주기(cron) 계산 (수집기)
+croniter>=2.0

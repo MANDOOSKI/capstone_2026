@@ -35,6 +35,24 @@ def app():
     return run.app
 
 
+@pytest.fixture(scope='session', autouse=True)
+def _deactivate_leftover_targets(app):
+    """이전 실행이 남긴 테스트 대상(198.18.0.0/15)은 비활성화 (siren_test 전용)"""
+    c = connect(app.config)
+    c.autocommit = True
+    c.execute("UPDATE collect_target SET is_active = false WHERE is_active AND ip_address <<= '198.18.0.0/15'::inet")
+    c.close()
+
+
+@pytest.fixture(autouse=True)
+def _net_allow_loopback(app, monkeypatch):
+    """REST 모의 서버(127.0.0.1) 허용. 차단 테스트는 이 값을 다시 덮어쓴다."""
+    import collector.sources as src
+    from collector import netpolicy
+    monkeypatch.setitem(app.config, 'REST_ALLOWED_PRIVATE', '127.0.0.0/8')
+    monkeypatch.setattr(src, '_allow', netpolicy.parse_allowlist('127.0.0.0/8')[0])
+
+
 @pytest.fixture(autouse=True)
 def _clear(app):
     settings.clear_cache()
@@ -93,6 +111,51 @@ def pad(prefix, n=None):
     """prefix 뒤를 'x' 로 채워 최소 길이(또는 n) 이상으로"""
     n = n or pw_min() + 2
     return prefix + 'x' * max(0, n - len(prefix))
+
+
+_ip_used = set()
+
+
+def uniq_ip():
+    """테스트 전용 IP (198.18.0.0/15 벤치마크 대역). 프로세스 안에서 중복 없음."""
+    import random
+    while True:
+        ip = f'198.{random.choice((18, 19))}.{random.randint(0, 255)}.{random.randint(1, 254)}'
+        if ip in _ip_used:
+            continue
+        # 이전 실행이 siren_test 에 남긴 대상과도 겹치지 않게 DB 도 확인
+        c = connect(run.app.config)
+        try:
+            taken = c.execute('SELECT 1 FROM collect_target WHERE ip_address = %s::inet', (ip,)).fetchone()
+        finally:
+            c.close()
+        if not taken:
+            _ip_used.add(ip)
+            return ip
+
+
+def mk_target(db, method='SYSLOG', protocol='UDP', ip=None, active=True, log_type='AUTH', **kw):
+    """DB 에 직접 수집 대상을 만든다 -> dict(target_id, ip, name)."""
+    ip = ip or uniq_ip()
+    name = 't-' + uuid.uuid4().hex[:10]
+    row = db.execute(
+        """
+        INSERT INTO collect_target (name, ip_address, log_type_code, collect_method, syslog_protocol, syslog_port,
+                                    api_url, api_credential_ref, collect_cron, is_active)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING target_id
+        """, (name, ip, log_type, method, protocol if method == 'SYSLOG' else None,
+              int(setting('collect.syslog_default_port')) if method == 'SYSLOG' else None,
+              kw.get('api_url'), kw.get('api_credential_ref'), kw.get('collect_cron'), active)).fetchone()
+    return {'target_id': row['target_id'], 'ip': ip, 'name': name, 'log_type_code': log_type}
+
+
+@pytest.fixture
+def cfg(app):
+    """수집기가 쓰는 config dict (DB_NAME 은 테스트 DB)"""
+    from config import Config
+    c = {k: getattr(Config, k) for k in dir(Config) if k.isupper()}
+    assert c['DB_NAME'] == TEST_DB != PROD_DB
+    return c
 
 
 def do_login(client, user, password=None):
