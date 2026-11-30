@@ -128,6 +128,7 @@ class Parser:
         self.skew = int(setting(conn, 'parse.clock_skew_warn_sec'))
         self.repeat_max = int(setting(conn, 'parse.repeat_expand_max'))
         self.match_max = config_value('PARSE_MATCH_MAX_BYTES')
+        self.regex_timeout = settings.get_int(conn, 'parse.regex_timeout_ms', 100) / 1000  # Q19 a
 
     def run_batch(self):
         """배치 1회. 가져온 건수를 돌려준다."""
@@ -217,7 +218,8 @@ class Parser:
             with conn.transaction():  # SAVEPOINT
                 try:
                     ev = engine.parse(r['raw_message'], r['received_at'], self.rules, self.event_types, self.tz,
-                                      self.skew, self.match_max, trust_time=r['from_upload'])
+                                      self.skew, self.match_max, trust_time=r['from_upload'],
+                                      regex_timeout=self.regex_timeout)
                 except engine.ParseFail as f:
                     result(f.rule.id if f.rule else None, 'FAIL', f.reason)
                     counts['fail'] += 1

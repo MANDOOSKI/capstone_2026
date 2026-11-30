@@ -4,7 +4,7 @@
 
 > 기준: 실제 코드(브랜치별 최신). 설계 결정(Q 번호)과 코드가 다르면 코드를 기준으로 썼다.
 > 경로는 `capstone/` 기준이다. 예: `backend/services/auth.py`
-> 영역이 늘면 이 파일에 장을 추가한다(영역 4·5의 탐지·경보, 영역 8의 시스템 설정 등은 아직 장이 없다).
+> 영역이 늘면 이 파일에 장을 추가한다(5장 탐지·경보는 있다. 4장 분석·위험등급과 영역 8의 시스템 설정 등은 아직 장이 없다).
 
 ---
 
@@ -18,9 +18,11 @@
   - 2.1 개요·No 매핑 / 2.2 구성 파일 / 2.3 수집기 구조 / 2.4 API / 2.5 service_status 메시지 / 2.6 테이블·기록 규칙 / 2.8 운영 / 2.9 설계 근거
 - [3장 로그 조회·파싱·정규화](#3장-로그-조회파싱정규화) (No 55–85)
   - 3.1 개요·No 매핑 / 3.2 구성 파일 / 3.3 파서 구조 / 3.4 규칙 적용 방식 / 3.5 이벤트 유형과 기본 규칙 / 3.6 시각 처리 / 3.7 실패와 재파싱 / 3.8 API / 3.9 SIEM 자체 기록 / 3.10 설계 근거 / 3.11 운영 / 3.12 검증 결과
+- [5장 탐지·경보](#5장-탐지경보) (No 117–152)
+  - 5.1 개요·No 매핑 / 5.2 구성 파일 / 5.3 탐지기 구조 / 5.4 탐지 규칙 / 5.5 탐지 흐름 / 5.6 위협 이벤트와 경보 / 5.7 API / 5.8 권한과 VIEWER 마스킹 / 5.9 입력 검증과 ReDoS 방어 / 5.10 설계 근거 / 5.11 운영 / 5.12 검증 결과
 - [부록 A 설정값 목록](#부록-a-설정값-목록) / [부록 B API 목록](#부록-b-api-목록) / [부록 C 알려진 한계](#부록-c-알려진-한계)
 
-(2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다.)
+(2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장 분석·위험등급은 나중에 쓰므로 번호를 비워 둔다.)
 
 ---
 
@@ -36,16 +38,17 @@ flowchart LR
     WEB -- "업로드 접수, 자체 기록 사본(syslog)" --> DB[("PostgreSQL<br/>raw_log · normalized_event<br/>collect_job · parse_result ...")]
     COL -- "raw_log 저장, 업로드 적재" --> DB
     PAR["파서<br/>python -m parser"] -- "PENDING → 이벤트, 자체 이벤트(DB 감시)" --> DB
-    DET["탐지 엔진<br/>(웹 프로세스 내부)"] -- "이벤트 → 위협 · 경보" --> DB
+    DET["탐지기<br/>python -m detector"] -- "이벤트 → 위협 · 경보" --> DB
 ```
 
-세 프로세스는 **DB로만** 만난다. 서로 직접 호출하지 않으므로 하나를 재시작해도 나머지가 계속 돈다.
+네 프로세스는 **DB로만** 만난다. 서로 직접 호출하지 않으므로 하나를 재시작해도 나머지가 계속 돈다.
 
 | 프로세스 | 실행 | 하는 일 | 상태 표시 |
 |---|---|---|---|
-| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 탐지 엔진 스레드 | `/api/health` |
+| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수 | `/api/health` |
 | 수집기 | `python -m collector` | Syslog 수신, REST 수집, 업로드 적재 (2장) | `service_status` `COLLECTOR` |
 | 파서 | `python -m parser` | `raw_log`(PENDING) → `normalized_event`, SIEM 자체 이벤트(DB 감시) (3장) | `service_status` `PARSER` |
+| 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
 
 데이터 흐름(한 줄): 장비 → (Syslog) 수집기 → `raw_log`(`parse_status=PENDING`) → 파서 → `normalized_event`(+ `parse_result`) → 탐지 → 위협 이벤트·경보. SIEM 자신의 로그인·관리자 작업은 `login_history`·`admin_audit_log`를 파서가 직접 읽어 `siren_*` 이벤트로 만든다(DB 감시, 3.9). 같은 내용이 로컬 syslog로도 사본이 나간다.
 
@@ -56,8 +59,9 @@ flowchart LR
 | 1 | 로그인 및 인증 관리 | 1–24 | `admin_user`, `admin_session`, `login_history`, `admin_audit_log`, `system_setting` |
 | 2 | 로그 수집 관리 | 25–54 | `collect_target`, `upload_file`, `collect_job`, `raw_log`, `service_status` |
 | 3 | 로그 조회 및 파싱·정규화 | 55–85 | `parse_rule`, `parse_result`, `event_type`, `normalized_event` |
+| 5 | 탐지·경보 | 117–152 | `detection_rule`, `threat_event`, `threat_event_link`, `alert`, `alert_history`, `alert_policy`, `parse_cursor` |
 
-탐지·경보(영역 5)는 별도 문서 범위다. 이 명세에서는 이벤트를 읽는 쪽으로만 언급한다.
+탐지·경보(영역 5)는 5장이다. 분석·위험등급(영역 4, 4장)은 아직 쓰지 않았다.
 
 ### 0.3 설정 원칙
 
@@ -97,11 +101,12 @@ flowchart LR
 | 06 | `06_system_setting.sql` | `system_setting`과 초기값(인증·UI·수집 기본 포트·보관·탐지) | 가능 |
 | 07 | `07_collect.sql` | 수집 인덱스, DEFAULT 파티션, `ensure_partitions()`, 수집 설정 | 가능 |
 | 08 | `08_parse.sql` | `parse_rule`, `parse_result`, 이벤트 유형, 기본 규칙, 파싱 설정, `ensure_partitions()` 확장 | 가능 |
+| 09 | `09_detect.sql` | 탐지 보강: 시드 규칙 보정 2건, `detect.*` 설정값 10개 (05, 06, 08 다음) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
@@ -118,10 +123,11 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 (.venv) user@vm:~/바탕화면/capstone/backend$ python run.py                 # 웹
 (.venv) user@vm:~/바탕화면/capstone/backend$ python -m collector           # 수집기 (별도 터미널)
 (.venv) user@vm:~/바탕화면/capstone/backend$ python -m parser              # 파서 (별도 터미널)
+(.venv) user@vm:~/바탕화면/capstone/backend$ python -m detector            # 탐지기 (별도 터미널, 5.11)
 (.venv) user@vm:~/바탕화면/capstone/backend$ flask --app run create-admin admin --name 관리자 --role ADMIN   # 첫 계정(1.9)
 ```
 
-- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다.
+- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다. 탐지기가 꺼져 있으면 이벤트는 쌓이고 경보만 안 생기며, 켜면 커서(`parse_cursor`) 이후부터 따라잡는다.
 - 웹의 디버거는 `FLASK_DEBUG=1`일 때만 켜진다(운영에서는 반드시 0). 개발용 API(`/api/dev/*`)는 `APP_PROFILE=dev`일 때만 등록되고 ADMIN만 쓸 수 있다.
 - 운영의 서비스화(systemd 유닛, 포트 514)는 2.8.3. 설치 스크립트(`install.sh`)가 계정 생성·유닛 등록·파티션 타이머를 묶을 예정이다.
 - **pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다**(3.11). 테스트 DB는 `./init_db.sh --test`.
@@ -137,7 +143,9 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 | 원본·이벤트·파싱 결과 조회 | O | O | O |
 | 파싱 실패 재파싱 | O | O | X |
 | 원문·`normalized_json`·원문 검색(`q`)·사용자 검색(`user`)·규칙 정규식 | O | O | X (마스킹, 3.8.1) |
-| 탐지 규칙 변경, 경보 처리(영역 5) | O | O | X |
+| 탐지 규칙 등록·수정·활성화·삭제(영역 5) | O | X | X |
+| 경보 상태 변경·오탐 지정(영역 5) | O | O | X |
+| 위협 상세의 원문·계정·관측값(영역 5) | O | O | X (마스킹, 5.8) |
 | `/api/dev/*` (개발 프로필) | O | X | X |
 
 - 가드는 `/api/*` 전체에 로그인을 요구한다(1.4). 역할 제한은 각 라우트가 `require_writable`(VIEWER 차단) 또는 `require_admin`(ADMIN만)을 호출해 건다. 둘 다 사용자를 알 수 없으면 401로 거부한다(fail-closed).
@@ -188,7 +196,7 @@ ID/PW 로그인, 로그인 실패 잠금, 서버 측 세션(쿠키), 로그아�
 | `services/settings.py` | `system_setting` 읽기, `SETTINGS_CACHE_SEC`초 캐시 (`get`, `clear_cache`) |
 | `routes/auth.py` | Blueprint `/api/auth`, 전역 가드 `guard`, 쿠키 처리, CLI 등록 |
 | `services/common.py` | `current_user(conn)`, `current_user_id(conn)`, `audit(...)`, `require_writable(conn)`(사용자가 없으면 401, VIEWER면 403 - fail-closed). `g.auth_user`가 있으면 그 값을 쓴다 |
-| `routes/collect_target.py`, `alert.py`, `detection_rule.py` | 변경 API에서 `require_writable` 호출 (VIEWER 차단). 수집 대상 3곳, 경보 2곳, 탐지 규칙 4곳 |
+| `routes/collect_target.py`, `alert.py`, `detection_rule.py` | 변경 API에서 `require_writable` 호출 (VIEWER 차단). 수집 대상 3곳, 경보 2곳. 탐지 규칙 4곳은 영역 5 보강에서 `require_admin`(ADMIN만)으로 바뀌었다(5.7.1) |
 | `run.py` | `auth_bp` 등록, `register_cli(app)` 호출 |
 | `config.py` | `SESSION_TOKEN_COOKIE`, `SESSION_COOKIE_SECURE`, `AUTH_MAX_CONCURRENT`, `MAX_CONTENT_LENGTH`(64KiB), `APP_PROFILE`(기본 `prod`) |
 | `database/01_auth.sql` | TB_01 `admin_user`, TB_02 `admin_session`, TB_03 `login_history`, TB_04 `admin_audit_log` |
@@ -1064,7 +1072,7 @@ auth,authpriv.* action(
 | `services/selflog.py` | SIEM 자체 기록(syslog 사본): 비동기 큐 |
 | `database/db.py` | `Connection` 서브클래스: 커밋 뒤에만 자체 기록을 보내는 `after_commit` |
 | `services/common.py`, `services/auth.py` | `audit()`와 인증 이벤트에서 자체 기록 호출 |
-| `services/threats.py`, `services/detect.py` | 영역 5 코드. 시각 위조 대응(`# 보안점검 H2`)이 들어 있다(3.6) |
+| `services/threats.py`, `services/detect.py` | 영역 5 코드(5장). 시각 위조 대응(`# 보안점검 H2`)이 들어 있다(3.6) |
 | `config.py`, `.env.example` | 파서·조회·자체 기록 환경변수 |
 | `tests/test_parse_*.py`, `test_logs_api*.py`, `test_selflog*.py`, `test_detect_h2.py` | 파서·조회·자체 기록 테스트 |
 
@@ -1455,13 +1463,520 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 
 ---
 
+## 5장 탐지·경보
+
+기능정의서 2차 No 117–152(WBS 5). 파서가 만든 정규화 이벤트(`normalized_event`)를 별도 프로세스인 **탐지기**(`python -m detector`)가 읽어 활성 규칙과 비교한다. 조건에 맞으면 위협 이벤트(`threat_event`)와 경보(`alert`)를 만든다. 웹은 규칙 관리, 탐지 결과 조회, 경보 처리 API만 맡는다. 이 장은 전제원이 구현한 영역 5를 보안 점검으로 보강한 뒤의 코드를 기준으로 쓴다. 분석·위험등급(4장)은 아직 쓰지 않았다(장 번호를 비워 둔다).
+
+> 이 장을 쓰면서 아래 e2e(5.12)를 개발 VM에서 직접 실행해 확인했다(2026-11-30, 보안 재점검 뒤 한 번 더). 단위 테스트(pytest)는 전달받은 결과(584 passed, 2 skipped)를 5.12에 적었다.
+> 이 장의 코드는 `feature/detect` 브랜치의 커밋하지 않은 변경 상태를 읽었다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
+
+### 5.1 개요와 기능정의서 매핑
+
+| 기능정의서 No | 기능 | 구현 위치 |
+|---|---|---|
+| 117–129 | 탐지 규칙 등록·조회·수정·삭제·활성화 (규칙 수정은 version +1, 관리자 이력) | `routes/detection_rule.py`, `services/rules.py` |
+| 130–136 | 탐지 실행: 조건 기반, 반복 행위(임계 횟수·시간 창), 위협 이벤트 생성 | `detector/__main__.py`, `services/detect.py`, `services/threats.py` |
+| 137–141 | 탐지 결과 목록, 탐지 근거와 관련 로그 원문 | `GET /api/threats`, `/api/threats/<id>` |
+| 143–144 | 경보 자동 생성(등급별 경보 정책) | `services/alerts.py` `create_from_threat` |
+| 142, 145–152 | 경보 목록·검색, 상태 변경, 오탐 지정, 처리 이력 | `routes/alert.py`, `services/alerts.py` |
+
+명세 외 추가(보강): 탐지기 별도 프로세스, DB 커서와 advisory lock, 준비된 이벤트만 읽는 커서, 위험 정규식 거절과 정규식 실행 시간 제한, 규칙 입력 상한, 위협 생성 상한, 규칙 변경 ADMIN 전용, VIEWER 마스킹, 경보 처리 감사 기록, 개발용 시험 API(`/api/dev/*`).
+
+### 5.2 구성 파일
+
+#### 백엔드 (`backend/`)
+
+| 파일 | 역할 |
+|---|---|
+| `detector/__main__.py` | 탐지기 프로세스. 주기마다 `run_all()`, heartbeat 스레드, 종료 처리. Flask 앱이 없다 |
+| `services/detect.py` | 탐지 엔진: `EventView`(필드 꺼내기), `CompiledRule`(조건 컴파일), `DetectionEngine`(커서·잠금·조건 기반·반복 행위·억제), `heartbeat()`, `run_once()` |
+| `services/rules.py` | 규칙 CRUD, 입력 검증, 조건 요약 문자열, `dangerous_regex()`(위험 정규식 판별) |
+| `services/events.py` | `normalized_event` 읽기: 커서 이후 "준비된" 이벤트, 기동 위치, 시간 창 안의 개수(`count_in_window`)와 최근 이벤트(`find_in_window`), 관련 로그 원문 |
+| `services/threats.py` | 위협 이벤트 생성·연결, 중복 판단, 목록·상세, VIEWER 마스킹 |
+| `services/alerts.py` | 경보 생성(정책), 검색, 요약, 상태 변경, 오탐, 이력, 감사 기록 |
+| `services/common.py` | `can_see_raw`, `mask_event_fields`, `VIEWER_EXTRA_KEYS`, `MASK_USER_EVENT_TYPES`(3장의 `routes/logs.py`에서 옮겨 위협 상세와 공용), `require_admin`, `require_writable`, 관리자 정규식 도우미 `admin_regex`(`regex` 모듈 컴파일)·`timed`(실행 시간 제한)·`REGEX_ERRORS` (탐지와 파서 공용) |
+| `services/settings.py` | `get_int()` 추가: 설정이 없거나 정수가 아니면 경고를 남기고 기본값을 쓴다(탐지가 설정 오류로 멈추지 않게) |
+| `routes/detection_rule.py` | `/api/rules` |
+| `routes/threat_event.py` | `/api/threats` |
+| `routes/alert.py` | `/api/alerts` |
+| `routes/dev_detect.py` | `/api/dev/simulate/<시나리오>`, `/api/dev/detect` (개발 프로필, ADMIN) |
+| `database/04_detect_prereq.sql` | `event_type`, `normalized_event`, `service_status`, 월 파티션 |
+| `database/05_detect_alert.sql` | `detection_rule`, `threat_event`, `threat_event_link`, `alert`, `alert_history`, `alert_policy`, `incident`, 시드 규칙 6개, 경보 정책 5행 |
+| `database/09_detect.sql` | 보강: 시드 규칙 보정 2건, 탐지 설정값 14개 (여러 번 실행해도 안전) |
+| `database/08_parse.sql` | `parse.regex_timeout_ms` 설정 추가 |
+| `database/init_db.sh` | `ALL`에 `09` 추가 |
+| `config.py`, `.env.example` | `DETECTION_INTERVAL_SEC`, `DETECTION_BATCH_SIZE`. `DETECTION_ENABLED`, `DETECTION_STARTUP_LOOKBACK_MIN`은 삭제 |
+| `requirements.txt` | `regex>=2023.0` 추가(관리자 정규식 실행 시간 제한). 새 의존성이므로 `pip install -r requirements.txt`를 다시 한다 |
+| `parser/engine.py`, `parser/__main__.py` | 파싱 규칙 정규식에도 같은 시간 제한(`parse.regex_timeout_ms`) 적용 |
+| `run.py` | 웹이 탐지 스레드를 띄우던 `detect.init_app(app)` 삭제 |
+| `tests/test_detect_h2.py`, `test_detect_engine.py`, `test_detect_api.py`, `detectsupport.py` | 영역 5 테스트와 도우미 |
+
+#### 프론트 (`frontend/src/pages/`)
+
+| 파일 | 역할 |
+|---|---|
+| `RulesPage.jsx` | 탭 2개(탐지 규칙 / 탐지 결과). 규칙 등록·수정·삭제·활성 토글과 폼은 **ADMIN에게만** 보인다(편의용, 서버가 최종 검사). 숨김 값은 `(숨김)`, 원문 자리에는 "원문은 분석가 이상만 볼 수 있습니다" |
+| `AlertsPage.jsx` | 경보 목록, 상태 칩 건수, 상태 한 단계 진행, 오탐 지정 |
+
+### 5.3 탐지기 구조
+
+```mermaid
+flowchart LR
+    N[("normalized_event")] -- "event_id > 커서<br/>번호순으로 이어진 준비된 것만<br/>1,000건" --> D["탐지기 배치<br/>(한 트랜잭션)"]
+    R[("detection_rule<br/>(활성)")] --> D
+    D -- "조건 기반 / 반복 행위" --> T[("threat_event<br/>threat_event_link")]
+    T --> A[("alert<br/>alert_history")]
+    D -- "같은 트랜잭션에서 커서 이동" --> C[("parse_cursor<br/>name = 'detector'")]
+    D -. "10초마다" .-> S[("service_status<br/>DETECTOR")]
+    W["웹 API"] -- "규칙 관리 · 결과 조회 · 경보 처리" --> R
+    W --> T
+    W --> A
+```
+
+- **웹과 별도 프로세스다.** 예전에는 웹 안의 스레드가 탐지했다. 규칙의 정규식이 느려지면 웹 서버까지 멈췄다(재현됨). 이제 `python -m detector`가 따로 돌고, 웹은 탐지하지 않는다. 웹을 껐다 켜도 탐지는 계속된다.
+- **주기**: `DETECTION_INTERVAL_SEC`(10초)마다 `run_all()`을 부른다. 쌓인 이벤트가 `DETECTION_BATCH_SIZE`(1,000)건보다 많으면 배치가 빌 때까지 이어서 돈다. 종료 신호가 오면 진행 중인 배치까지만 하고 멈춘다.
+- **처리 위치(커서)는 DB에 있다.** `parse_cursor`의 `detector` 행(`last_id`)에 마지막으로 처리한 `event_id`를 둔다. 커서 이동은 **위협·경보를 만드는 같은 트랜잭션**에서 한다. 중간에 실패하면 모두 롤백되고 다음 회차가 같은 위치부터 다시 한다. 메모리에 두지 않으므로 탐지기를 꺼 둔 시간과 무관하게 이어서 처리한다.
+- **첫 시작**: `detector` 행이 없으면 `detect.startup_lookback_min`(60분) 전 이후의 가장 작은 `event_id - 1`에서 시작한다. 그 기간에 이벤트가 없으면 현재 최대 `event_id`에서 시작한다(소급 안 함). 행이 생긴 뒤에는 이 값을 쓰지 않는다.
+- **커밋이 늦은 낮은 번호 건너뛰기 방지**: `event_id`는 INSERT 때 받지만 커밋은 늦을 수 있다. 더 큰 번호를 먼저 처리하면 낮은 번호를 영영 놓친다. 그래서 커서 이후 이벤트를 번호순으로 읽다가 **처음으로 "준비되지 않은" 행에서 멈추고, 그 앞의 이어진 구간만** 처리한다. 준비 조건은 둘 다 만족해야 한다.
+  - 만든 지 `detect.cursor_lag_sec`(10초)가 지났다(`created_at < now() - lag`).
+  - 그 행을 쓴 트랜잭션이, 지금 실행 중인 모든 트랜잭션보다 먼저 끝났다(행의 `xmin`이 현재 스냅샷의 `xmin`보다 앞선다). 즉 그 행보다 먼저 시작해 아직 커밋하지 않은 트랜잭션이 없다. xid 비교는 `age()`로 해 32비트 xid 랩어라운드에도 맞다.
+  - 결과적으로 이벤트가 만들어진 뒤 탐지까지 최소 10초, 주기를 더해 최대 20초쯤 걸린다. **번호를 건너뛰는 일은 없다.** 대가는 DB 서버(클러스터) 어디서든 오래 열린 트랜잭션이 있으면 그 시작 이후 이벤트의 탐지가 늦어지는 것이다(C.4). 이벤트를 잃지는 않고, 트랜잭션이 끝나면 따라잡는다.
+- **여러 프로세스 보호(advisory lock)**: 배치 트랜잭션마다 `pg_try_advisory_xact_lock(detect.advisory_lock_key)`를 건다. 잠그지 못하면(다른 탐지기나 dev 수동 실행이 도는 중) 이번 회차를 건너뛰고 상태 메시지를 `다른 탐지기 프로세스가 실행 중이라 이번 회차를 건너뜀`으로 남긴다. 잠금은 커밋·롤백 때 자동으로 풀린다. 같은 프로세스 안은 `threading.Lock`으로 막는다.
+- **규칙 읽기**: 배치마다 활성·미삭제 규칙을 새로 읽어 컴파일한다. 컴파일에 실패한 규칙(위험 정규식 등)은 로그(`탐지 규칙 #N '이름' 조건 오류로 건너뜀`)를 남기고 건너뛴다. 규칙 하나 때문에 전체 탐지가 멈추지 않는다.
+- **오류**: 한 회차가 예외로 실패하면(DB 연결 끊김 등) 롤백되어 커서는 그대로이고, 상태를 `DEGRADED`로 기록한 뒤 다음 주기에 다시 한다.
+- **설정값 형식 오류**: 탐지기가 읽는 정수 설정(`detect.*`)은 `settings.get_int()`로 읽는다. 키가 없거나 정수가 아니면 경고를 남기고 시드와 같은 기본값을 쓴다. 매 회차가 설정 오류로 멈추지 않게 한 것이다.
+- **heartbeat**(`DETECTOR` 행): 별도 스레드가 `detect.heartbeat_sec`(10초)마다 갱신한다(탐지가 길어도 상태가 끊기지 않는다). 상태 `UP`/`DEGRADED`/`DOWN`, `message`는 마지막 실행 결과(`최근 실행: 이벤트 N건 처리, 위협 이벤트 M건 생성`). 이 행을 화면에 보여 주는 곳은 아직 없다. DB에서 본다(5.11).
+- **종료**: `SIGINT`/`SIGTERM` → 현재 배치를 마치고 `DOWN`(`탐지기 종료`)을 기록한다. 파일 권한은 `umask 077`.
+- **dev 수동 실행**: `services.detect.run_once(config)`는 같은 커서와 같은 잠금을 쓴다(5.7.4). 탐지기가 돌고 있으면 `skipped: true`로 바로 돌아온다.
+
+### 5.4 탐지 규칙
+
+#### 5.4.1 detection_rule (TB_14)
+
+| 컬럼 | 의미 |
+|---|---|
+| `name`, `description` | 이름(100자 이하, 필수), 설명(500자 이하) |
+| `detect_method` | `CONDITION`(조건 기반) 또는 `THRESHOLD`(반복 행위). 코드에 이 두 가지뿐이다 |
+| `log_type_code`, `event_type_code` | 이 유형의 이벤트에만 적용(NULL이면 제한 없음). 여러 유형은 `condition_expr`에 `in`으로 쓴다 |
+| `condition_expr` | `{"all":[조건, ...]}` — 조건이 **모두** 맞아야 일치(AND) |
+| `group_by` | `SOURCE_IP`, `USER_ACCOUNT`, `TARGET`. `THRESHOLD`는 필수 |
+| `time_window_sec`, `threshold_count` | `THRESHOLD`만. 둘 다 0보다 커야 한다(DB CHECK 포함) |
+| `severity` | `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`/`INFO` |
+| `suppress_sec` | 같은 규칙·같은 그룹 키의 재탐지 억제(초). 0이면 억제 없음 |
+| `exceptions` | 예외 조건. 예: `{"source_ip":["192.0.2.0/28"],"user_account":["svc-scanner"]}` |
+| `mitre_technique` | ATT&CK 기법(20자 이하) |
+| `is_active`, `version` | 활성 여부, 수정할 때마다 +1 |
+| `deleted_at` | 논리 삭제. 과거 탐지 근거를 지키려고 행을 남긴다 |
+
+#### 5.4.2 조건과 연산자
+
+조건은 `{"field": ..., "op": ..., "value": ...}`다.
+
+- **field**: `event_type_code`, `log_type_code`, `target_id`, `source_ip`, `dest_ip`, `dest_port`, `user_account`, `host_name`, `event_time`, 또는 `extra.<키>`(정규화 이벤트의 `extra`). 값은 모두 문자열로 비교한다(`dest_port`, `target_id`는 숫자를 문자열로). 없는 값은 일치하지 않는다.
+
+| op | 뜻 | value |
+|---|---|---|
+| `eq`, `ne` | 같다, 다르다 | 문자열(숫자·참거짓은 글자로 바꿔 비교) |
+| `contains` | 포함한다 | 문자열. 필드 값 **앞 `detect.match_max_chars`(1,024)글자** 안에서만 찾는다 |
+| `regex` | 정규식이 **어딘가에** 맞는다(`search`) | 정규식(문자열, 비어 있지 않음). 앞 1,024글자 안에서만 시험. 위험 정규식은 거절하고, 실행 시간은 `detect.regex_timeout_ms`(100ms)로 제한(5.9) |
+| `in` | 목록 중 하나와 같다 | 배열(1개 이상, 200개 이하) |
+| `between`, `not_between` | 숫자가 범위 안/밖. **반열림** `[시작, 끝)` | `"a-b"` (시작 < 끝) |
+| `hour_between`, `hour_not_between` | `event_time`의 **KST 시(0–23)**가 범위 안/밖. 반열림: `"9-18"` = 09:00~17:59 | `"a-b"` (0 ≤ 시작 < 끝 ≤ 24) |
+
+- `event_time`은 시각 범위 연산자로만 비교할 수 있고, 시각 범위 연산자는 `event_time`에만 쓴다.
+- 이벤트 유형·로그 유형 제한은 조건과 **함께** 맞아야 한다. 그다음 **예외**에 하나라도 걸리면 제외한다.
+- **예외(`exceptions`)**: 필드 → 값 목록. 필드 값이 목록 중 하나와 같으면 탐지에서 뺀다. `source_ip`, `dest_ip`는 CIDR(`192.0.2.0/28`)도 쓸 수 있다. `event_time`은 쓸 수 없다.
+- 시각은 UTC로 저장하고 시 판단만 KST로 한다.
+- **실행 때 규칙을 건너뛰는 경우**: `regex` 조건의 값이 문자열이 아니거나 비어 있으면(빈 정규식은 모든 값에 맞아 탐지가 열려 버린다), 길이가 `detect.regex_max_len`을 넘으면(등록 뒤 설정이 줄었거나 DB에 직접 넣은 규칙), 위험 정규식이면 그 규칙을 건너뛰고 로그에 남긴다.
+
+#### 5.4.3 그룹 키 (`threat_event.group_key`)
+
+| group_by | 그룹 키 | 예 |
+|---|---|---|
+| `SOURCE_IP` | 출발지 IP | `203.0.113.47` |
+| `USER_ACCOUNT` | `계정@호스트`(호스트가 없으면 계정) | `deploy@db-01` |
+| `TARGET` | 호스트명(없으면 `target-<대상 ID>`) | `db-01` |
+| (없음, 조건 기반만) | 호스트명, 없으면 출발지 IP | |
+
+키를 만들 수 없는 이벤트(출발지 IP가 없는 로그 등)는 **반복 행위 탐지에서 제외**한다. 누구의 반복인지 알 수 없고, 하나로 묶으면 서로 다른 출처가 합산되어 오탐이 되기 때문이다.
+
+#### 5.4.4 기본 규칙 7개 (시드)
+
+| 이름 | 방식 | 대상 | 조건 | 그룹 | 임계 | 등급 | 억제(초) | ATT&CK | 출처 |
+|---|---|---|---|---|---|---|---|---|---|
+| SSH 반복 인증 실패 | THRESHOLD | AUTH, `ssh_auth_failed` | (없음) | SOURCE_IP | 5분 > 10회 | CRITICAL | 600 | T1110 | 05 |
+| 운영 시간 외 로그인 | CONDITION | AUTH, `ssh_login_success` | `event_time` hour_not_between `9-18` | USER_ACCOUNT | - | MEDIUM | 3600 | T1078 | 05 |
+| sudo root 셸 실행 | CONDITION | AUTH, `sudo_exec` | `extra.USER` eq `root` AND `extra.COMMAND` regex `/bin/(ba)?sh` | USER_ACCOUNT | - | HIGH | 120 | T1548 | 05, 09 |
+| 사용자 계정 생성·삭제·권한 변경 | CONDITION | SYSTEM | `event_type_code` in `user_created`, `user_deleted`, `usermod` | TARGET | - | HIGH | 120 | T1136 | 05, 09 |
+| 감사 로그 설정 변경·서비스 중지 | CONDITION | SYSTEM | `event_type_code` in `auditd_stopped`, `audit_rule_changed` | TARGET | - | CRITICAL | 120 | T1562 | 05, 09 |
+| 웹 관리자 경로 403 반복 | THRESHOLD | WEB, `http_403` | `extra.path` contains `/admin` | SOURCE_IP | 10분 > 20회 | LOW | 1800 | T1595 | 05 |
+| SIEM 로그인 반복 실패 | THRESHOLD | AUTH, `siren_login_failed` | (없음) | SOURCE_IP | 5분 > 10회 | HIGH | 600 | T1110 | 08 |
+
+09가 시드 규칙에 하는 일:
+
+- **감사 로그 규칙을 켠다.** 05는 이 규칙을 비활성으로 넣었다. 09는 **시드 그대로일 때만**(version 1, `updated_by` NULL, `updated_at = created_at`, 미삭제) 활성화한다. 관리자가 일부러 끄거나 고친 규칙은 다시 실행해도 덮어쓰지 않는다.
+- **억제 120초.** 억제가 0이던 조건 기반 규칙 3개(sudo, 계정 변경, 감사)를 같은 조건(시드 그대로, 억제 0)일 때만 120초로 바꾼다. 같은 그룹 키에서 경보가 폭주하는 것을 막는다.
+
+### 5.5 탐지 흐름
+
+한 배치(`DetectionEngine._run_once`)는 이렇게 일한다.
+
+1. `parse_cursor`의 `detector` 행을 `FOR UPDATE`로 읽는다(없으면 5.3의 첫 시작 규칙으로 만든다).
+2. 커서 이후, 만든 지 `cursor_lag_sec`가 지난 이벤트를 `batch_size`건까지 읽는다. 없으면 끝.
+3. 활성 규칙을 컴파일하고, 규칙마다 배치에서 `matches()`가 참인 이벤트(`hits`)를 모은다. `matches()`는 이벤트 유형 → 로그 유형 → 조건 전부 → 예외 없음 순서로 본다.
+4. 방식에 따라 `_detect_condition` 또는 `_detect_threshold`.
+5. 같은 트랜잭션에서 커서를 배치의 마지막 `event_id`로 옮긴다.
+
+#### 조건 기반 (`CONDITION`)
+
+일치한 이벤트마다 위협 이벤트 1건을 만든다. 단, 건너뛰는 경우가 둘 있다.
+
+- 이 이벤트가 **이미 이 규칙의 근거로 연결**되어 있다(`already_linked`). 재처리 중복 방지.
+- **억제**에 걸린다(5.5 아래 "억제").
+
+근거(`evidence`)는 `{"cond": 조건 요약, "observed": 관측값}`이고 관측값은 조건 필드의 실제 값(`extra.COMMAND=/bin/bash`, `시각=2시`)이다.
+
+#### 반복 행위 (`THRESHOLD`)
+
+그룹 키별로 센다.
+
+1. 배치에서 일치한 이벤트를 그룹 키로 묶는다(키가 없으면 제외). 그룹의 가장 늦은 `event_time`을 `latest`라 한다.
+2. `latest` 시점까지 **이미 탐지**했으면(`detected_since`) 건너뛴다. 재처리 중복 방지.
+3. 시간 창 `[latest - time_window_sec, latest]`의 이벤트를 **DB에서 다시 센다**(그룹 키 조건을 SQL에 넣어 그 그룹만, `ix_event_src_ip`·`ix_event_user` 인덱스 사용). 배치 밖의 이전 이벤트도 센다. 센 방법은 규칙에 따라 둘이다.
+   - **조건·예외가 없는 규칙**(이벤트 유형·로그 유형·그룹 키만으로 판정이 같다): `count(*)`를 SQL로만 센다(`count_in_window`). 근거로 연결할 **최근 `MAX_LINKS`(500)건만** 읽는다. 창 안에 이벤트가 수만 건이어도 메모리에 올리지 않는다.
+   - **조건·예외가 있는 규칙**: 판정을 파이썬이 해야 하므로 최근 순으로 `detect.window_scan_max`(10,000)건까지만 읽어 센다. 그 수에 닿으면 관측값에 `이상`이 붙는다(`10000회 이상 / 5분`).
+4. 개수가 `threshold_count`를 **초과**(`>`)하면 탐지한다. 임계 10이면 11번째부터다(No 134).
+5. 억제에 걸리면 만들지 않는다. 아니면 위협 이벤트 1건을 만든다. 근거는 **최근 `MAX_LINKS`건만 연결**하고, `event_count`에는 **센 전체 개수**를 넣는다. 관측값은 `12회 / 5분` 형식이다.
+
+#### 억제 (`suppress_sec`)
+
+같은 규칙·같은 그룹 키로 `이벤트 시각 - suppress_sec` 이후에 이미 탐지한 위협이 있거나, 같은 배치에서 방금 만들었으면 새로 만들지 않는다. `suppress_sec`가 0이면 억제하지 않는다. 억제하는 동안 쌓이는 이벤트는 위협으로 연결되지 않는다(경보 폭주 방지가 목적이다).
+
+- **시각 위조 방어(H2)**: 이전 탐지 판단은 `LEAST(last_event_time, detected_at)`를 쓰고, 배치 안의 억제 시각은 `min(event_time, 지금)`을 쓴다. 미래로 위조한 원문 시각이 억제나 "이미 탐지함"을 영구히 늘리지 못한다(3.6의 수신 시각 보정과 이중 방어).
+- 억제 시간 상한은 `detect.suppress_max_sec`(86,400)다. 너무 길면 탐지가 사실상 꺼지기 때문이다.
+
+#### 위협 생성 상한과 정규식 시간 초과
+
+- **규칙당 실행당 상한**: 탐지 1회 실행(`run_all`) 동안 규칙 하나가 만들 수 있는 위협은 `detect.max_threats_per_rule_run`(50)건이다. 서로 다른 그룹 키(출발지 IP를 바꿔 가며 공격 등)로 경보가 쏟아지는 것을 막는다. 상한을 넘은 이벤트는 위협을 만들지 않고 **커서만 지나간다**(밀린 이벤트가 쌓이지 않게). 처음 넘을 때 경고 로그(`위협 생성 상한(50건) 도달`)를 한 번 남긴다.
+- **정규식 시간 초과**: `regex` 조건은 `detect.regex_timeout_ms`(100ms) 안에 끝나야 한다. 넘으면 **불일치로 처리**하고 경고를 남긴다. 한 실행에서 한 규칙의 시간 초과가 `detect.regex_timeout_max_per_run`(3)번을 넘으면 **그 실행 동안 그 규칙을 건너뛴다**(다음 실행에서 다시 시도). 규칙 하나가 탐지기를 느리게 만드는 것을 막는다(5.9).
+
+### 5.6 위협 이벤트와 경보
+
+#### 5.6.1 위협 이벤트 생성 (`threats.create`)
+
+한 트랜잭션에서 순서대로 한다.
+
+1. **번호**: `threat_id`를 시퀀스에서 받고 `threat_no = EVT-<KST yyyymmdd>-<id 4자리>`(예: `EVT-20261130-0005`).
+2. `threat_event` INSERT: 규칙 ID·버전(탐지 당시), 최초·마지막 이벤트 시각, 그룹 키(200자까지), 출발지 IP·계정·대상(마지막 이벤트 기준), 이벤트 수, 등급, `original_severity`(자동 부여 등급), `evidence`.
+   - `evidence`에는 `cond`(조건 요약), `cond_viewer`(민감한 조건 값을 별표 세 개로 바꾼 요약), `observed`(관측값), `mask_group_key`(그룹 키를 VIEWER에게 숨길지)가 들어간다. **가림 판단을 탐지 당시 기준으로 저장**하므로 규칙을 나중에 고쳐도 그 위협의 가림은 바뀌지 않는다(5.8).
+3. `threat_event_link`: 근거 이벤트를 **최근 500건**까지 연결한다(`MAX_LINKS`, 대량 공격 시 링크 폭증 방지). 반복 행위는 `event_count`에 센 전체 개수를 넣는다(연결 수와 다를 수 있다. 조건 있는 규칙은 `window_scan_max`가 상한).
+4. 연결한 `normalized_event.severity`에 위협 등급을 반영한다. 이미 더 높은 등급이면 그대로 둔다(`max_severity`). 원천은 `threat_event.severity`다.
+5. `alerts.create_from_threat`로 경보를 만든다(5.6.2).
+
+**경보 제목**(`alert.title`)은 `규칙 이름 — 그룹 키 (관측값)`이다. 예: `SSH 반복 인증 실패 — 198.51.100.77 (12회 / 5분)`. 제목은 경보 목록에서 VIEWER에게도 보이므로 계정 값을 넣지 않는다(5.8).
+
+#### 5.6.2 경보 생성과 정책
+
+경보는 위협 이벤트와 1:1(`alert.threat_id`가 UNIQUE)이다. 등급별 경보 정책(`alert_policy`, 5행)의 `alert_mode`를 따른다.
+
+| alert_mode | 동작 |
+|---|---|
+| `IMMEDIATE` | 즉시 생성 |
+| `NONE` | 생성 안 함 |
+| `THRESHOLD` | 같은 등급 위협 이벤트가 `threshold_window_sec` 안에 `threshold_count`건 이상이면 생성 |
+
+초기값은 CRITICAL, HIGH, MEDIUM, LOW가 `IMMEDIATE`, INFO가 `NONE`이다. 이 정책을 바꾸는 API·화면은 아직 없다(DB를 직접 고친다). 경보가 생기지 않은 위협은 화면에 `경보 없음 (경보 정책)`으로 나온다.
+
+생성할 때 `alert_no = ALT-<alert_id 4자리>`(예: `ALT-0005`), 상태 `NEW`, 제목은 300자까지, 처리 이력에 `STATUS` `NULL → NEW`(처리자 NULL = 시스템)를 남긴다.
+
+#### 5.6.3 경보 상태 흐름
+
+```mermaid
+stateDiagram-v2
+    [*] --> NEW: 탐지기가 생성
+    NEW --> ACK: 확인
+    ACK --> RESOLVED: 처리 완료
+    RESOLVED --> [*]
+```
+
+- **한 단계씩만** 바꾼다. 건너뛰거나 되돌리면 409 `상태는 미확인 → 확인 → 처리 완료 순서로만 바꿀 수 있습니다. (현재: ...)`.
+- `ACK`가 되면 `acked_at`, `RESOLVED`가 되면 `resolved_at`을 기록한다.
+- **오탐(`is_false_positive`)은 상태와 별개**다. 어느 상태에서든 지정·해제할 수 있고, 같은 값이면 아무것도 하지 않는다. 사유(`comment`)는 1,000자 이하.
+- 처리할 때 행을 `FOR UPDATE`로 잠가 동시에 두 사람이 같은 단계를 처리하지 못한다.
+- **기록**: 상태 변경과 오탐은 `alert_history`(`STATUS`/`FALSE_POSITIVE`, 이전·이후 값, 처리자, 사유)에 남고, **관리자 작업 이력(`admin_audit_log`)에도** 남는다(메뉴 `경보 관리`). 감사 기록은 파서의 DB 감시가 `siren_admin_action` 이벤트로 만든다(3.9).
+
+### 5.7 API 명세
+
+모든 경로는 `/api` 아래이고 로그인이 필요하다(1.4). 오류는 `{"error": 문장}`이다. 변경 요청은 `application/json`이어야 하고 본문이 JSON이 아니면 400 `입력값을 확인하세요.`.
+
+#### 5.7.1 탐지 규칙 `/api/rules`
+
+| 메서드·경로 | 권한 | 설명 |
+|---|---|---|
+| GET `/rules` | 로그인 | 미삭제 규칙 전체(규칙 ID 순). 조건 요약 `condition_text` 포함 |
+| GET `/rules/<id>` | 로그인 | 규칙 1건. 없거나 삭제됐으면 404 |
+| POST `/rules` | **ADMIN** | 등록, 201. 활성 상태, version 1 |
+| PUT `/rules/<id>` | **ADMIN** | 전체 수정. version +1, 이력에 `v1 → v2` |
+| PATCH `/rules/<id>/active` | **ADMIN** | 본문 `{"is_active": true\|false}` (불리언이 아니면 400) |
+| DELETE `/rules/<id>` | **ADMIN** | 논리 삭제, 204 |
+
+등록·수정 본문(키는 snake_case):
+
+```json
+{
+  "name": "SSH 반복 인증 실패", "description": "무차별 대입 시도",
+  "detect_method": "THRESHOLD", "log_type_code": "AUTH", "event_type_code": "ssh_auth_failed",
+  "conditions": [{"field": "extra.src_port", "op": "regex", "value": "^5\\d{4}$"}],
+  "group_by": "SOURCE_IP", "time_window_sec": 300, "threshold_count": 10,
+  "severity": "CRITICAL", "suppress_sec": 600,
+  "exceptions": {"source_ip": ["192.0.2.0/28"]}, "mitre_technique": "T1110"
+}
+```
+
+응답은 저장된 규칙(`rule_id`, 위 필드, `conditions`, `exceptions`, `is_active`, `version`, `condition_text`, 만든·고친 사람과 시각)이다. 쓰기는 모두 `admin_audit_log`에 기록한다(메뉴 `위협 탐지 규칙`, 이전·이후 값).
+
+검증(400, 5.9에 한계값):
+
+- 이름 필수·100자, 설명 500자, ATT&CK 20자
+- `detect_method` ∈ {CONDITION, THRESHOLD}, `severity` ∈ 5등급
+- 알 수 없는 `log_type_code`, `event_type_code`, `group_by`
+- `time_window_sec`, `threshold_count` 정수·1 이상, `suppress_sec` 정수·0 이상
+- 조건 필드·연산자, 범위 형식(`"9-18"`), 시각 범위, 정규식
+- `THRESHOLD`: 그룹 기준·시간 창·임계 횟수 필수, **이벤트 유형 또는 로그 유형 중 하나 필수**
+- `CONDITION`: 이벤트 유형 또는 조건 하나 이상 필수
+- 예외 조건: 쓸 수 있는 필드, 값은 문자열 목록
+- 403 `관리자(ADMIN)만 변경할 수 있습니다.`(ANALYST·VIEWER), 401(사용자 불명)
+
+#### 5.7.2 탐지 결과 `/api/threats`
+
+| 메서드·경로 | 설명 |
+|---|---|
+| GET `/threats?rule_id=&severity=&page=&size=` | 목록, 최신 탐지순. `{content, total, page, size}`. 알 수 없는 `severity` 또는 숫자 아닌 `rule_id`는 400. `page × size ≤ 1,000,000`(초과 400), `size` 최대 200 |
+| GET `/threats/<id>?logs=N` | 탐지 근거와 관련 로그. `logs`는 기본 3, 1~100. 없으면 404 |
+
+목록 항목: `threat_id`, `threat_no`, `detected_at`, `rule_id`, `rule_name`, `group_key`, `group_key_masked`, `severity`, `event_count`.
+
+상세:
+
+```json
+{
+  "threat": { "...목록 항목..." },
+  "rule_version": 1, "original_severity": "CRITICAL",
+  "first_event_time": "...", "last_event_time": "...",
+  "evidence": { "cond": "ssh_auth_failed > 10회 / 5분 · 출발지 IP", "cond_masked": false, "observed": "12회 / 5분", "observed_masked": false },
+  "alert": { "alert_id": 5, "alert_no": "ALT-0005", "status": "NEW", "is_false_positive": false },
+  "linked_log_count": 12,
+  "logs": [{ "event_id": 0, "event_time": "...", "event_type_code": "...", "host_name": "...",
+             "source_ip": "...", "user_account": "...", "raw_message": "...", "masked": false }]
+}
+```
+
+`alert`는 경보 정책 때문에 경보가 없으면 `null`이다. `logs`는 최근순이다.
+
+#### 5.7.3 경보 `/api/alerts`
+
+| 메서드·경로 | 권한 | 설명 |
+|---|---|---|
+| GET `/alerts` | 로그인 | 목록·검색. 쿼리: `status`(NEW/ACK/RESOLVED), `severity`, `is_false_positive`(true/false), `from`, `to`(KST 날짜, 종료일 포함), `page`, `size`. 최신순 |
+| GET `/alerts/summary` | 로그인 | 상태별 건수(`total`, `new_count`, `ack_count`, `resolved_count`, `false_positive_count`). 등급·기간 조건만 적용하고 상태·오탐 조건은 무시 |
+| GET `/alerts/<id>` | 로그인 | 1건. 없으면 404 |
+| GET `/alerts/<id>/history` | 로그인 | 처리 이력(오래된 순). `actor_id`가 null이면 시스템 |
+| PATCH `/alerts/<id>/status` | ADMIN·ANALYST | 본문 `{"status": "ACK"\|"RESOLVED"}`. 순서를 어기면 409 |
+| PATCH `/alerts/<id>/false-positive` | ADMIN·ANALYST | 본문 `{"is_false_positive": true\|false, "comment": "사유(선택)"}`. 불리언이 아니면 400. **`is_false_positive`를 빼면 `false`(해제)로 처리한다** |
+
+경보 항목: `alert_id`, `alert_no`, `created_at`, `severity`, `title`, `threat_id`, `threat_no`, `rule_id`, `rule_name`, `status`, `is_false_positive`, `acked_at`, `resolved_at`. 잘못된 `status`·`severity`·날짜 형식(`YYYY-MM-DD`)은 400. VIEWER가 PATCH하면 403 `조회 전용 계정은 변경할 수 없습니다.`.
+
+#### 5.7.4 개발용 `/api/dev/*`
+
+`APP_PROFILE=dev`일 때만 등록되고 ADMIN만 쓴다(전역 가드).
+
+| 경로 | 설명 |
+|---|---|
+| POST `/dev/simulate/<시나리오>` | `ssh-bruteforce`(15건), `sudo-root`, `offhours-login`, `user-created`, `web-admin-scan`(25건). 시험 대상(`dev-bastion`, `dev-db-01`, `dev-web-01`)을 만들고 `raw_log`와 `normalized_event`를 직접 넣는다. 응답 `{scenario, inserted}` |
+| POST `/dev/detect` | 탐지 1회 즉시 실행(`run_once`). 응답 `{processed, created, last_event_id, skipped}` |
+
+- **시험 대상 이름에 `dev-` 접두어**를 붙이고 **비활성**(`is_active=FALSE`)으로 만든다. 실제 장비와 IP가 겹쳐도 수집기가 이 대상으로 진짜 로그를 받지 않게 한다.
+- `simulate`로 넣은 이벤트는 만든 지 10초(`cursor_lag_sec`)가 지나야 탐지된다. 바로 `detect`를 부르면 `processed: 0`일 수 있다(코드에서 읽은 동작이다. 실행해 보지 않았다).
+- 이 경로는 개발 도구다. 운영 프로필에서는 등록되지 않는다.
+
+### 5.8 권한과 VIEWER 마스킹
+
+| 기능 | ADMIN | ANALYST | VIEWER |
+|---|---|---|---|
+| 규칙·위협·경보 조회 | O | O | O |
+| 규칙 등록·수정·활성화·삭제 | O | X | X |
+| 경보 상태 변경·오탐 지정 | O | O | X |
+| 위협 상세의 원문·계정·관측값 | O | O | X (마스킹) |
+
+규칙은 설정이므로 ADMIN만 바꾼다(3장 Q15와 같은 원칙). 경보 처리는 분석가의 일이라 ANALYST도 한다.
+
+**마스킹**은 3장과 같은 판정 함수(`can_see_raw`: ADMIN·ANALYST만 참, 사용자를 모르면 거짓 = fail-closed)를 쓴다. 이유는 같다. 로그인 실패 줄의 사용자명 칸에 잘못 친 비밀번호가 들어 있을 수 있고, `extra`에 URL 토큰이나 sudo 인자가 들어 있을 수 있다.
+
+| 위치 | VIEWER에게 보이는 것 |
+|---|---|
+| 위협 상세 `logs[].raw_message` | `null`, `masked: true`. 화면은 "원문은 분석가 이상만 볼 수 있습니다" |
+| 위협 상세 `logs[].user_account` | 로그인 실패 계열 이벤트(`ssh_invalid_user`, `ssh_auth_failed`, `pam_auth_failure`, `siren_login_failed`, `siren_account_locked`)면 `null`, `user_masked: true` |
+| 위협 `group_key` | 그룹 기준이 `USER_ACCOUNT`이고 규칙의 이벤트 유형이 로그인 실패 계열이거나 **지정되지 않았으면**(NULL, fail-closed) `null`, `group_key_masked: true`. 화면은 `(숨김)`. 탐지 당시 `evidence.mask_group_key`가 참이거나 **지금** 규칙 기준이 숨기라고 하면 숨긴다(둘 중 하나라도) |
+| 위협 `evidence.observed` | 관측값에 `user_account`나 **허용 목록 밖의 `extra.<키>`**가 있으면 `null`, `observed_masked: true` |
+| 위협 `evidence.cond`(조건 요약) | 탐지 때 만든 가린 요약(`cond_viewer`)을 보여 준다. 계정·허용 목록 밖 `extra` 조건의 **값**은 `***`이고, 원래 요약과 다르면 `cond_masked: true`. `cond_viewer`가 없는 예전 위협은 민감 필드가 요약에 보이면 통째로 `null`(`cond_masked: true`) |
+| 경보 `title` | 마스킹하지 않는다. 대신 **만들 때** 계정을 넣지 않는다: 그룹 기준이 `USER_ACCOUNT`이거나 로그인 실패 계열이면 `계정 기준 (호스트 X)`/`(IP X)`로 쓰고, 관측값에 계정이 들어가는 조건이면 관측값을 뺀다 |
+
+`extra`의 허용 키(`VIEWER_EXTRA_KEYS`)는 3.8.1과 같다(`program`, `pid`, `repeat`, `repeat_index`, `repeat_truncated`, `time_skew_sec`, `claimed_time`, `action`, `menu`, `reason`). 새 키는 기본으로 숨겨진다.
+
+### 5.9 입력 검증과 ReDoS 방어
+
+**ReDoS**는 정규식이 특정 입력에서 기하급수적으로 느려지는 현상이다(66단계). 탐지 규칙의 `regex` 조건은 관리자가 화면에서 넣고, 대상 문자열(`extra`의 값 등)은 공격자가 만들 수 있다. 그래서 겹겹이 막는다.
+
+| 방어 | 위치 | 내용 |
+|---|---|---|
+| 별도 프로세스 | 탐지기 | 정규식이 느려져도 웹 서버는 멈추지 않는다(보강 전에는 웹 안에서 돌아 웹이 멈췄다) |
+| **실행 시간 제한** | 실행 | 관리자 정규식은 `regex` 모듈로 컴파일하고 1회 실행을 `detect.regex_timeout_ms`(100ms)로 제한한다. 넘으면 **불일치**로 처리하고, 한 실행에서 `detect.regex_timeout_max_per_run`(3)번을 넘으면 그 규칙을 그 실행 동안 건너뛴다 |
+| 길이 상한 | 등록 + 실행 | 정규식 `detect.regex_max_len`(256)글자 이하, 컴파일 오류는 400. 실행 때도 다시 확인한다 |
+| 값 검사 | 실행 | 정규식 값이 문자열이 아니거나 비어 있으면 규칙을 건너뛴다(빈 정규식은 모든 값에 맞는다) |
+| **위험 정규식 거절** | 등록 | `dangerous_regex()`가 참이면 400 `탐지 시간이 폭증할 수 있는 정규식입니다(중첩 반복). 패턴을 단순하게 바꾸세요` |
+| **위험 정규식 거절** | 실행 | 이미 저장된 규칙도 컴파일 때 같은 함수로 검사한다. 위험하면 그 규칙을 **건너뛰고** 로그에 남긴다. "등록은 되는데 실행은 안 됨"이 없도록 한 함수를 공용한다 |
+| 대상 길이 상한 | 실행 | `contains`·`regex`는 필드 값 앞 `detect.match_max_chars`(1,024)글자만 본다 |
+
+`dangerous_regex()`는 정규식 구문 분석 결과(`re._parser`, 3.10 이하는 `sre_parse`)를 걷는다. 무제한 반복(`*`, `+`, `{n,}`) **안에** ① 또 다른 반복(최대 2회 이상)이 있거나 ② 빈 선택지나 첫 요소가 같은 선택지가 있으면 위험으로 본다.
+
+| 거절 | 통과 |
+|---|---|
+| `(a+)+`, `(a*)*`, `(a+)*`, `(a{2,})+`, `(a\|a)*`, `(a\|aa)+`, `(.*a)+`, `((ab)+)*`, `(\d+\s?)+$` | `\d+\s+\w+`, `(\d{1,3}\.){3}\d{1,3}`, `(a\|b)*c`, `(ab\|ac)+`, `[a-z]+@[a-z]+`, `sudo: .* COMMAND=/bin/(ba)?sh` |
+
+`python -m services.rules`로 이 목록을 자가 확인할 수 있다(`ok`가 나오면 통과).
+
+**판별기가 놓치는 모양은 시간 제한이 막는다.** 예를 들어 `(.*?,){20}z`는 `dangerous_regex()`를 **통과**한다(반복이 유한하고, 안쪽이 무제한 반복이지만 바깥이 무제한이 아니라서). 그런데 쉼표가 많고 `z`가 없는 입력에서는 오래 걸린다. 이런 규칙은 등록되지만 실행 때 100ms를 넘으면 불일치로 처리되고, 3번을 넘으면 그 실행 동안 건너뛴다. 판별기(등록 전에 알려 주는 안전망)와 시간 제한(실행 때 확실히 자르는 안전망)은 서로 보완한다.
+
+등록 검증(`services/rules.py`)은 아직 표준 `re`로 컴파일한다. 실행은 `regex` 모듈이다. 두 모듈의 문법은 거의 같지만 `regex`에만 있는 구문은 등록에서 오류가 날 수 있고, 반대로 `re`가 받는 모든 패턴을 `regex`가 같게 해석한다고 보장하지는 않는다. 실행 때 컴파일 오류(`regex.error` 포함)가 나면 그 규칙은 건너뛰고 로그에 남는다.
+
+그 밖의 상한(앞의 다섯 개는 규칙 등록·수정 때 검증, 나머지는 실행 때 적용. 모두 `system_setting`):
+
+| 상한 | 설정 키 | 기본 |
+|---|---|---|
+| 시간 창(THRESHOLD) | `detect.time_window_max_sec` | 86,400초 |
+| 중복 억제 시간 | `detect.suppress_max_sec` | 86,400초 |
+| 조건 개수 | `detect.rule_conditions_max` | 20개 |
+| `in` 목록 길이 | `detect.in_list_max` | 200개 |
+| 정규식 길이 | `detect.regex_max_len` | 256글자 |
+| 정규식 실행 시간 | `detect.regex_timeout_ms` | 100ms |
+| 정규식 시간 초과 허용 | `detect.regex_timeout_max_per_run` | 3회(실행당 규칙별) |
+| 규칙당 실행당 위협 생성 | `detect.max_threats_per_rule_run` | 50건 |
+| 조건 있는 반복 행위의 창 읽기 | `detect.window_scan_max` | 10,000건 |
+
+파서의 규칙 정규식도 같은 방식이다. `parse.regex_timeout_ms`(100ms)를 넘으면 program·match 패턴은 그 규칙 불일치(다음 규칙으로)로, 필드 추출 패턴은 `REGEX_TIMEOUT` 파싱 실패로 처리한다(3장 C.3).
+
+시간 창이 길수록 탐지 1회에 읽는 이벤트가 늘고, 조건이 많을수록 이벤트마다 평가 비용이 늘기 때문이다. 유형 지정이 없는 반복 행위 규칙은 시간 창 안의 **모든** 이벤트를 읽게 되어 등록 자체를 거절한다.
+
+### 5.10 설계 근거
+
+| 결정 | 이유 |
+|---|---|
+| **탐지기를 별도 프로세스로(D3)** | 웹 안에서 돌리면 규칙의 정규식 하나가 웹 서버를 멈췄다(재현됨). 수집기·파서와 같은 구조로 분리해 웹 재시작과 탐지를 독립시킨다. Flask 앱이 없고 DB로만 만난다 |
+| **커서를 DB에, 위협과 같은 트랜잭션에(D5)** | 메모리 커서는 재시작하면 사라져 놓치거나 중복했다. DB에 두고 결과와 함께 커밋하면 실패는 통째로 롤백되고 중복도 없다 |
+| **커서 지연 `cursor_lag_sec`(M3)** | `event_id`는 INSERT 때 받고 커밋은 늦을 수 있다. 짧은 트랜잭션의 늦은 커밋을 건너뛰지 않으려고 10초 지난 것만 읽는다. 대가는 탐지 지연 |
+| **advisory lock(M3)** | 탐지기를 둘 띄우거나 dev 수동 실행과 겹쳐도 한 곳만 처리해 위협이 중복되지 않는다. 트랜잭션 단위라 죽어도 자동으로 풀린다 |
+| **임계값은 초과(`>`)** | 기능정의서 No 134. "10회 이상"이 아니라 "10회 초과" |
+| **그룹 키 없는 이벤트는 반복 행위에서 제외(L3)** | 하나로 묶으면 서로 다른 출처가 합산되어 오탐이 된다 |
+| **시간 창 이벤트를 SQL로 읽는다(M1)** | 배치 밖의 과거 이벤트도 세야 한다. 그룹 키를 SQL에 넣어 그 그룹만 읽고, 정확한 판정은 Python이 다시 한다(정확성 유지) |
+| **규칙 변경은 ADMIN만(D1)** | 규칙은 설정이다. ANALYST가 규칙을 끄거나 고치면 탐지를 무력화할 수 있다 |
+| **위험 정규식 거절을 등록·실행 양쪽에(H1)** | 등록만 막으면 DB에 직접 넣은 규칙이 남고, 실행만 막으면 거절 사유를 알 수 없다. 한 함수를 공용한다 |
+| **정규식 실행 시간 제한(Q19 a)** | 판별기는 휴리스틱이라 `(.*?,){20}z` 같은 모양을 놓친다. `regex` 모듈의 `timeout=`으로 실행 때 100ms에서 자른다. 시간 초과는 불일치로 보고, 잦으면 그 실행 동안 규칙을 건너뛴다. 새 의존성(`regex`)이 필요하다 |
+| **준비된 이벤트만, 번호순 앞부분만 읽는다(커서 건너뜀)** | 만든 지 10초만 보면 10초 넘게 걸린 트랜잭션의 낮은 번호를 놓칠 수 있었다. `xmin` 스냅샷으로 "먼저 시작한 미커밋 트랜잭션이 없는" 행만 처리해 건너뜀을 없앴다. 대가는 오래 열린 트랜잭션이 있으면 탐지가 늦어지는 것 |
+| **개수는 SQL로, 근거는 최근 500건만(창 전체 읽기)** | 시간 창 안의 이벤트를 모두 메모리에 올리면 공격 때 탐지기가 느려졌다. 조건 없는 규칙은 `count(*)`, 조건 있는 규칙은 최근 `window_scan_max`건까지만 읽는다 |
+| **규칙당 실행당 위협 상한(경보 폭주)** | 그룹 키를 바꿔 가며 공격하면 위협·경보가 수천 건 만들어질 수 있었다. 규칙당 50건에서 멈추고 커서는 지나간다 |
+| **가림 정보를 탐지 때 저장(VIEWER 가림)** | 규칙이 나중에 바뀌면 지금 규칙 기준으로 판단해 숨김이 풀렸다. `mask_group_key`, `cond_viewer`를 근거에 저장한다 |
+| **빈·비문자열 정규식은 건너뜀(fail-open)** | 빈 정규식은 모든 값에 맞아 규칙이 모든 이벤트를 잡거나 예외 규칙이 모든 것을 가렸다. 실행 때 건너뛴다 |
+| **정수 설정은 `get_int`로(설정 형식 오류)** | 설정이 잘못되면 매 회차가 예외로 멈췄다. 경고를 남기고 기본값으로 계속한다 |
+| **감사 기능 무력화 규칙을 켠다(M2)** | 가장 위험한 행위(T1562)를 가장 먼저 잡아야 하는데 기본으로 꺼져 있었다 |
+| **억제 120초(D2)** | 억제 0초인 조건 기반 규칙은 같은 그룹 키에서 이벤트마다 경보를 만들어 폭주했다 |
+| **VIEWER 마스킹(M4)** | 위협 상세가 원문·계정을 그대로 보여 3장의 마스킹을 우회했다. 같은 판정 함수를 공용으로 옮겼다 |
+| **경보 처리 감사(L6)** | 누가 경보를 닫았는지 관리자 이력에 남아야 한다. 같은 이벤트가 자체 이벤트(`siren_admin_action`)가 된다 |
+| **페이지 검증(L1)** | 큰 OFFSET으로 DB를 오래 훑는 요청을 막는다(`page × size ≤ 10^6`) |
+| **dev 시험 대상에 접두어·비활성(L7)** | 시험 데이터가 실제 수집 대상과 섞이지 않게 |
+
+#### 보안 점검 대응 요약
+
+| 항목 | 문제 | 대응 |
+|---|---|---|
+| D1 | ANALYST·VIEWER가 규칙을 바꿀 수 있었다 | 규칙 쓰기 ADMIN 전용(5.7.1), 화면은 ADMIN에게만 폼 표시 |
+| D2 | 조건 기반 규칙의 경보 폭주 | 억제 120초(09) |
+| D3 | 웹 안 탐지 스레드: 정규식 폭주가 웹을 멈춤 | 별도 프로세스(5.3) |
+| D5 | 메모리 커서 | DB 커서, 같은 트랜잭션(5.3) |
+| H1 | ReDoS | 위험 정규식 거절(등록·실행), 길이 상한, 대상 길이 상한(5.9) |
+| H2 | 미래 시각으로 억제 영구화 | `LEAST`/`min`(5.5) |
+| M1 | 시간 창 전체 읽기 | 그룹 키를 SQL에(5.5) |
+| M2 | 감사 무력화 규칙이 꺼져 있음 | 시드 그대로일 때만 켬(09) |
+| M3 | 커밋 순서 차이로 이벤트 누락, 중복 실행 | `cursor_lag_sec`, advisory lock(5.3) |
+| M4 | 위협 상세로 원문·계정 노출 | VIEWER 마스킹(5.8) |
+| L1 | 큰 OFFSET | `page × size` 검증 |
+| L3 | 그룹 키 없는 이벤트 합산 | 제외(5.4.3) |
+| L5 | 규칙 크기 무제한 | 입력 상한 5종(5.9) |
+| L6 | 경보 처리 기록 없음 | `admin_audit_log` 기록(5.6.3) |
+| L7 | dev 시험 데이터가 실제 대상과 섞임 | `dev-` 접두어, 비활성 대상(5.7.4) |
+| Q19 a | 위험 정규식 판별은 휴리스틱이라 놓치는 모양이 있다, 실행 시간 제한 없음 | `regex` 모듈 `timeout`(탐지·파싱), 규칙 건너뜀(5.9) |
+| 커서 건너뜀 | 오래 걸린 트랜잭션의 낮은 번호 이벤트를 영영 놓침 | 번호순 준비된 앞부분만, `xmin` 스냅샷(5.3) |
+| 창 전체 읽기 | 시간 창의 모든 이벤트를 메모리에 올림 | SQL `count`, 최근 `MAX_LINKS`건, `window_scan_max`(5.5) |
+| 경보 폭주 | 그룹 키를 바꿔 가며 공격하면 위협이 무한정 생성됨 | `detect.max_threats_per_rule_run`(5.5) |
+| VIEWER 가림 | 근거의 조건 요약이 노출됨, 규칙을 바꾸면 숨김이 풀림 | `cond_viewer`, `mask_group_key`를 탐지 때 저장(5.8) |
+| fail-open | 비문자열·빈 정규식이 모든 값에 일치 | 실행 때 규칙 건너뜀, `regex_max_len` 재확인(5.4.2) |
+| 설정 형식 오류 | 정수가 아닌 설정으로 탐지기가 멈춤 | `settings.get_int` 기본값 대체(5.3) |
+
+### 5.11 운영
+
+#### 실행·종료
+
+```
+(.venv) user@vm:~/바탕화면/capstone/backend$ setsid nohup .venv/bin/python -m detector >> ~/detector.log 2>&1 &
+```
+
+수집기(`python -m collector`), 파서(`python -m parser`), 탐지기(`python -m detector`)가 각각 따로 돈다. 순서는 상관없다. 탐지기가 꺼져 있으면 이벤트가 쌓이고, 켜면 커서 이후부터 따라잡는다(소급 범위 60분은 커서가 없는 첫 시작에만 쓴다). 종료는 `Ctrl+C` 또는 `SIGTERM`이다. 서비스로 돌릴 때는 2.8.3의 systemd 예시와 같은 형태로 유닛을 만든다(검증하지 않음).
+
+#### DB 적용
+
+```
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 09 99
+```
+
+09는 05, 06, 08(`parse_cursor`) 다음에 실행하고, 여러 번 실행해도 안전하다(설정값은 이미 있으면 유지, 시드 규칙 보정은 손대지 않은 규칙에만). `init_db.sh`의 전체 목록(`--test` 포함)은 `01 02 04 05 06 07 08 09 99`다.
+
+#### 상태 확인
+
+```
+siren_db=> SELECT service_code, status, message, last_heartbeat_at FROM service_status WHERE service_code = 'DETECTOR';
+siren_db=> SELECT name, last_id, updated_at FROM parse_cursor WHERE name = 'detector';
+```
+
+- `DETECTOR`가 `UP`이고 `last_heartbeat_at`이 10~20초 안이면 살아 있다. `DEGRADED`면 직전 회차가 실패한 것이다(`~/detector.log`의 Traceback). `DOWN`이면 종료된 것이다.
+- 탐지기 로그에는 위협을 만든 회차에만 `탐지 완료: 이벤트 N건 처리, 위협 이벤트 M건 생성`이 남는다.
+- 이벤트가 쌓이는데 `last_id`가 멈춰 있으면 탐지기가 꺼졌거나 `skipped`(다른 프로세스가 잠금을 가짐)다.
+
+### 5.12 검증 결과 (개발 VM, 2026-11-30 직접 실행)
+
+- 프로세스 세 개를 모두 띄웠다: `python -m collector`, `python -m parser`, `python -m detector`(각각 `setsid nohup .venv/bin/python -m detector >> ~/detector.log 2>&1 &` 형태).
+- **e2e**: 같은 IP에서 SSH 인증 실패 줄을 12번 보냈다.
+
+```
+user@vm:~$ logger -p authpriv.info -t "sshd[41]" "Failed password for invalid user test1 from 198.51.100.77 port 501 ssh2"     # 12회 반복
+```
+
+- 약 30초 뒤 탐지기 로그에 `탐지 완료: 이벤트 88건 처리, 위협 이벤트 1건 생성`이 남았다.
+- 위협 이벤트 `EVT-20261130-0005`와 경보 `ALT-0005`(CRITICAL)가 만들어졌다. 제목은 `SSH 반복 인증 실패 — 198.51.100.77 (12회 / 5분)`이다.
+- `service_status`의 `DETECTOR`가 `UP`이었고, `parse_cursor`의 `detector` 값이 앞으로 움직였다.
+- 약 30초는 수집·파싱 시간에 커서 지연(10초)과 탐지 주기(10초)가 더해진 값으로 보인다(대략적인 설명이며 구간별로 재 보지는 않았다).
+- **보안 재점검 뒤 두 번째 e2e**(2026-11-30 10:12, 새 코드): `203.0.113.45`에서 SSH 실패 12건을 보냈고 경보 `ALT-0006`(CRITICAL)이 만들어졌다.
+- **단위 테스트**: pytest 584 passed, 2 skipped(전달받은 결과이고 이 문서를 쓰면서 직접 돌리지는 않았다). 영역 5 테스트는 `test_detect_h2.py`, `test_detect_engine.py`, `test_detect_api.py`다.
+
+VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스트 통과는 위), 화면에서 실제로 눌러 보는 시험은 따로 하지 않았다.
+
+---
+
 ## 부록 A 설정값 목록
 
 원칙은 0.3. "반영"은 값을 바꾼 뒤 적용되는 시점이다(캐시 = `SETTINGS_CACHE_SEC`, 기본 60초, 프로세스마다 따로).
 
 ### A.1 system_setting (DB, 화면에서 변경)
 
-시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`.
+시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`.
 
 | 영역 | 키 | 기본값 | 쓰임 | 반영 |
 |---|---|---|---|---|
@@ -1485,6 +2000,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 | 파싱 | `parse.clock_skew_warn_sec` | 300 | 발생-수신 시각 차이가 넘으면 `extra.time_skew_sec` 기록하고 `event_time`을 수신 시각으로 바꿈(업로드 제외, `claimed_time`에 원문 시각) | 캐시 후 |
 | 파싱 | `parse.rule_refresh_sec` | 30 | 파서가 규칙을 다시 읽는 주기(초) | 해당 주기 후 |
 | 파싱 | `parse.heartbeat_sec` | 10 | 파서 상태 갱신 주기(초) | 캐시 후 |
+| 파싱 | `parse.regex_timeout_ms` | 100 | 파싱 규칙 정규식 1회 실행 시간 상한(ms). program·match가 넘으면 그 규칙 불일치, 필드 추출이 넘으면 `REGEX_TIMEOUT` 실패 | 파서 기동 때(재시작) |
 | 파싱 | `parse.heartbeat_stale_sec` | 30 | 이 시간 넘게 신호 없으면 "중지" | 캐시 후 |
 | 파싱 | `parse.retry_max_rows` | 10000 | 재파싱 1회 최대 건수 | 캐시 후 |
 | 파싱 | `parse.repeat_expand_max` | 10 | `message repeated N times`를 펼칠 최대 이벤트 수(넘으면 `extra.repeat_truncated`) | 캐시 후 |
@@ -1492,12 +2008,26 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 | 파싱 | `parse.self_watch_lag_sec` | 5 | DB 감시: `created_at`이 이 초 지난 행만 읽음(커밋 순서와 ID 순서 차이로 인한 누락 방지) | 캐시 후 |
 | 보관(영역 8) | `log.retention_days` | 90 | 원본 로그 보관 기간(일) | (영역 8) |
 | 보관(영역 8) | `log.purge_time` | `"03:00"` | 보관 기간 경과 로그 삭제 시각 | (영역 8) |
-| 탐지(영역 5) | `detect.default_window_sec` | 300 | 기본 탐지 시간 창 | 캐시 후 |
-| 탐지(영역 5) | `detect.default_threshold` | 10 | 기본 탐지 임계 횟수 | 캐시 후 |
+| 탐지(영역 5) | `detect.default_window_sec` | 300 | 기본 탐지 시간 창. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
+| 탐지(영역 5) | `detect.default_threshold` | 10 | 기본 탐지 임계 횟수. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
+| 탐지(영역 5) | `detect.startup_lookback_min` | 60 | 탐지기가 처음 시작할 때(`parse_cursor`의 `detector` 행이 없을 때) 되짚을 과거 범위(분). 그 뒤에는 쓰지 않음 | 캐시 후, 처음 시작에만 |
+| 탐지(영역 5) | `detect.advisory_lock_key` | 5200517 | 탐지 중복 실행 방지용 advisory lock 키(정수) | 캐시 후 |
+| 탐지(영역 5) | `detect.cursor_lag_sec` | 10 | 만든 지 이 초가 지난 이벤트만 탐지(커밋이 늦은 낮은 번호 누락 방지). 탐지 지연이 이만큼 늘어남 | 캐시 후 |
+| 탐지(영역 5) | `detect.match_max_chars` | 1024 | 조건의 `contains`·`regex`가 검사하는 필드 값 앞부분 길이(글자) | 캐시 후 |
+| 탐지(영역 5) | `detect.heartbeat_sec` | 10 | 탐지기 상태(`DETECTOR`) 갱신 주기(초) | 캐시 후 |
+| 탐지(영역 5) | `detect.time_window_max_sec` | 86400 | 규칙 시간 창 최대(초). 등록·수정 때 검증 | 캐시 후 |
+| 탐지(영역 5) | `detect.suppress_max_sec` | 86400 | 규칙 중복 억제 시간 최대(초) | 캐시 후 |
+| 탐지(영역 5) | `detect.rule_conditions_max` | 20 | 규칙 하나의 조건 최대 개수 | 캐시 후 |
+| 탐지(영역 5) | `detect.in_list_max` | 200 | `in` 연산자 값 목록 최대 개수 | 캐시 후 |
+| 탐지(영역 5) | `detect.regex_max_len` | 256 | 조건 정규식 최대 길이(글자). 등록 때와 실행 때 모두 확인 | 캐시 후 |
+| 탐지(영역 5) | `detect.regex_timeout_ms` | 100 | 조건 정규식 1회 실행 시간 상한(ms). 넘으면 불일치로 처리 | 캐시 후 |
+| 탐지(영역 5) | `detect.regex_timeout_max_per_run` | 3 | 한 실행에서 규칙 하나의 정규식 시간 초과가 이 횟수를 넘으면 그 실행 동안 규칙을 건너뜀 | 캐시 후 |
+| 탐지(영역 5) | `detect.max_threats_per_rule_run` | 50 | 한 실행에서 규칙 하나가 만드는 위협 이벤트·경보 최대 수(넘으면 경고 후 건너뛰고 커서는 지나감) | 캐시 후 |
+| 탐지(영역 5) | `detect.window_scan_max` | 10000 | 조건·예외가 있는 반복 행위 규칙이 그룹 키별로 읽는 시간 창 이벤트 최대 수(닿으면 관측값에 `이상`) | 캐시 후 |
 
 ### A.2 환경변수 (`.env`, 기본값은 `config.py`)
 
-모두 **재시작해야** 반영된다. 웹·수집기·파서가 같은 `.env`를 읽는다. 앞부분 6개는 필수다.
+모두 **재시작해야** 반영된다. 웹·수집기·파서·탐지기가 같은 `.env`를 읽는다. 새 의존성 `regex`(`requirements.txt`)를 설치해야 탐지기와 파서가 뜬다. 앞부분 6개는 필수다.
 
 | 구분 | 변수 | 기본값 | 쓰임 |
 |---|---|---|---|
@@ -1512,7 +2042,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 | 인증 | `ARGON2_TIME_COST` / `ARGON2_MEMORY_KIB` / `ARGON2_PARALLELISM` | `2` / `19456` / `1` | Argon2id 파라미터(바꾸면 다음 로그인 때 재해시). 해시기는 처음 쓸 때 한 번 만듦 |
 | 인증 | `AUTH_GHOST_MAX` | `10000` | 없는 ID 가짜 잠금 항목 최대 수 |
 | 인증 | `AUTH_MAX_CONCURRENT` | `4` | 로그인·비밀번호 변경 동시 처리 상한, 초과 429 |
-| 탐지(영역 5) | `DETECTION_ENABLED` / `DETECTION_INTERVAL_SEC` / `DETECTION_BATCH_SIZE` / `DETECTION_STARTUP_LOOKBACK_MIN` | `1` / `10` / `1000` / `60` | 탐지 엔진 실행·주기·배치·기동 시 되짚는 범위 |
+| 탐지기(영역 5) | `DETECTION_INTERVAL_SEC` / `DETECTION_BATCH_SIZE` | `10` / `1000` | 탐지기(`python -m detector`)의 실행 주기(초) / 한 번에 읽는 이벤트 수. 예전 `DETECTION_ENABLED`(웹 안 실행 여부)와 `DETECTION_STARTUP_LOOKBACK_MIN`(설정값 `detect.startup_lookback_min`으로 이동)은 삭제되어 `.env`에 남아 있어도 무시된다 |
 | 수집(웹) | `UPLOAD_MAX_BYTES` | `52428800` | 업로드 최대 크기(50MB), 초과 413 |
 | 수집(웹) | `UPLOAD_DIR` | `backend/instance/uploads` | 업로드 저장 디렉터리. 웹·수집기가 같은 경로를 봐야 함 |
 | 수집(웹) | `UPLOAD_MIN_FREE_BYTES` | `1073741824` | 저장 후에도 남아야 하는 디스크 공간(1GB), 부족하면 507 |
@@ -1568,7 +2098,17 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 | 조회·파싱 | GET | `/logs/targets`, `/logs/event-types`, `/logs/parser/status` | 로그인 | 3.8 |
 | 개발 | (다수) | `/dev/*` (`APP_PROFILE=dev`일 때만) | ADMIN | 0.5 |
 
-탐지·경보 API(`/alerts/*`, `/detection-rules/*` 등)는 이 명세의 범위 밖이다. 이들은 변경 API에서 `require_writable`로 VIEWER를 막는다.
+탐지·경보 API(영역 5)는 5장이 다룬다. 경로는 `/rules`, `/threats`, `/alerts`다(예전 메모의 `/detection-rules`가 아니다). 응답·검증·상태코드는 5.7.
+
+| 영역 | 메서드 | 경로 | 권한 | 장 |
+|---|---|---|---|---|
+| 탐지 | GET | `/rules`, `/rules/<id>` | 로그인 | 5.7.1 |
+| 탐지 | POST, PUT, DELETE | `/rules`, `/rules/<id>` | ADMIN | 5.7.1 |
+| 탐지 | PATCH | `/rules/<id>/active` | ADMIN | 5.7.1 |
+| 탐지 | GET | `/threats`, `/threats/<id>` | 로그인(원문·계정·관측값은 ADMIN·ANALYST만, VIEWER는 마스킹) | 5.7.2, 5.8 |
+| 경보 | GET | `/alerts`, `/alerts/summary`, `/alerts/<id>`, `/alerts/<id>/history` | 로그인 | 5.7.3 |
+| 경보 | PATCH | `/alerts/<id>/status`, `/alerts/<id>/false-positive` | ADMIN·ANALYST | 5.7.3 |
+| 개발 | POST | `/dev/simulate/<시나리오>`, `/dev/detect` (`APP_PROFILE=dev`일 때만) | ADMIN | 5.7.4 |
 
 ---
 
@@ -1613,7 +2153,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 ### C.3 조회·파싱 (3장)
 
 1. **송신 서버가 program 이름을 위조하는 것은 막을 수 없다.** 규칙은 헤더 `program`이 맞을 때만 본문에 적용되므로(`program_pattern`) 원문 중간에 끼워 넣은 문자열로는 위조할 수 없지만, 등록된 송신 서버가 헤더의 program 자체를 `sshd`로 보내면 구별할 수 없다(syslog의 근본 한계). 송신 측 설정, TCP·TLS, 방화벽으로 신뢰 구간을 지킨다.
-2. **정규식에 실행 시간 제한이 없다.** Python `re`에는 타임아웃이 없다. 지금은 규칙이 SQL 시드뿐이고, 본문 시작 고정·`{0,N}` 상한·앞 2,048글자 제한(`PARSE_MATCH_MAX_BYTES`)으로 최악 비용을 묶었다(382ms → 2.4ms). 규칙 관리 화면(영역 8)을 만들기 전에 별도 프로세스·타임아웃이나 `re2`를 도입해야 한다(코드의 `ponytail` 주석).
+2. **정규식 실행 시간은 `parse.regex_timeout_ms`(100ms)로 제한한다.** 관리자 정규식은 `regex` 모듈로 컴파일해 `timeout=`을 건다(5장 5.9와 같은 방식). program·match가 넘으면 그 규칙 불일치(다음 규칙으로), 필드 추출이 넘으면 `REGEX_TIMEOUT` 실패다. 규칙은 지금 SQL 시드뿐이고 본문 시작 고정·`{0,N}` 상한·앞 2,048글자 제한(`PARSE_MATCH_MAX_BYTES`)도 함께 쓴다. 시간 제한은 정규식 한 번 호출 단위다.
 3. **잠금 이벤트(`siren_account_locked`)는 잠금 뒤 시도가 있어야 생긴다.** `login_history`의 `LOCKED` 행(잠금 중 첫 시도)이 기준이라, 잠금된 뒤 시도가 한 번도 없으면 만들어지지 않는다. 실제·가짜 잠금을 같은 모양으로 유지하기 위한 선택이다.
 4. **자체 이벤트는 파서가 켜져 있어야 만들어지고, 첫 기동 때는 소급하지 않는다.** 커서가 없으면 현재 최대 ID부터 시작한다. `created_at`이 5초(`parse.self_watch_lag_sec`) 지난 행만 읽어 이벤트 생성이 그만큼 늦다.
 5. **성공한 건은 재파싱하지 않는다.** 규칙을 고쳐도 이미 만든 이벤트는 그대로다.
@@ -1627,3 +2167,22 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 13. **패키지 이름 `parser`**는 Python 3.9 이하의 표준 `parser` 모듈과 겹친다(3.10에서 제거). 개발 VM은 3.10이다.
 14. **자체 기록 syslog 사본은 로컬 syslog에 의존한다.** rsyslog가 꺼져 있거나 전송 규칙(2.8.4)이 없으면 외부 보관 사본이 없다(DB 감시 이벤트에는 영향 없음). 큐가 가득 차면 버린다.
 15. **pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행해야 한다**(3.11). 아니면 테스트가 실제 syslog로 보내 오탐 경보를 만든다.
+
+### C.4 탐지·경보 (5장)
+
+1. **정규식 시간 제한은 정규식 한 번 호출 단위다.** `regex` 모듈의 `timeout=`(`detect.regex_timeout_ms`, 100ms)으로 자르고, 넘으면 불일치로 처리한다. 한 실행에서 `detect.regex_timeout_max_per_run`(3)번을 넘은 규칙은 그 실행 동안 건너뛴다. 이 사이에 규칙은 이벤트 몇 건을 놓칠 수 있고(그 건들은 불일치로 처리됨), 다음 실행에서 다시 시도한다. `dangerous_regex()`는 여전히 휴리스틱이다(`(.*?,){20}z`는 통과하지만 시간 제한이 자른다). 등록 검증은 표준 `re`로 컴파일하고 실행은 `regex` 모듈이라 두 문법이 미세하게 다를 수 있다. `regex` 모듈은 새 의존성이다.
+2. **탐지에는 지연이 있다.** 커서 지연 10초 + 주기 10초 때문에 이벤트가 만들어진 뒤 최대 20초쯤 지나 탐지된다.
+3. **오래 열린 트랜잭션이 있으면 탐지가 늦어진다(이벤트를 잃지는 않는다).** 커서는 "번호순으로 이어진 준비된 이벤트"만 처리한다. 준비 조건에 "그 행보다 먼저 시작한 미커밋 트랜잭션이 없음(`xmin` 스냅샷)"이 있어서, **PostgreSQL 클러스터 어디에서든** 오래 열려 있는 트랜잭션(다른 DB, 관리자의 `psql` 세션 포함)이 있으면 그 시작 이후의 이벤트 탐지가 그 트랜잭션이 끝날 때까지 밀린다. 끝나면 번호순으로 따라잡는다. 건너뜀은 없다.
+4. **탐지기를 처음 시작할 때 소급은 60분까지다.** 그보다 오래된 이벤트는 탐지하지 않는다. 최근 60분에 이벤트가 하나도 없으면 현재 최대 `event_id`부터 시작한다. 커서가 생긴 뒤에는 탐지기를 오래 꺼 두어도 켜면 이어서 따라잡는다.
+5. **억제 시간 안의 후속 이벤트는 위협에 연결되지 않는다.** 예를 들어 `suppress_sec` 600초 안에 이어진 공격은 첫 위협 1건(그 시점까지의 근거)만 남는다. 반복 행위의 시간 창은 DB에서 다시 세므로 배치 경계에서는 합산된다.
+6. **근거 이벤트 연결은 위협 1건당 최근 500건이다.** 반복 행위의 `event_count`는 센 전체 개수지만, 조건·예외가 있는 규칙은 `detect.window_scan_max`(10,000)건까지만 읽으므로 그 이상은 `이상`으로 표시되고 정확한 수가 아니다.
+7. **위협 생성 상한(`detect.max_threats_per_rule_run`, 50)을 넘은 이벤트는 위협이 되지 않는다.** 규칙 하나가 한 실행에 50건을 만들면 나머지 이벤트는 커서만 지나간다. 진짜 대규모 공격이 여러 그룹 키에서 일어나면 일부는 경보가 없을 수 있다(경고 로그는 남는다). 폭주 방지와 놓침 사이의 선택이다.
+8. **`detect.default_window_sec`, `detect.default_threshold`는 코드가 읽지 않는다.** 06이 넣은 예약값이다. 규칙마다 시간 창·임계를 직접 쓴다.
+9. **경보 정책(`alert_policy`)은 화면·API가 없다.** DB에서 직접 바꾼다. `THRESHOLD` 모드는 구현되어 있지만 기본 정책은 모두 `IMMEDIATE`/`NONE`이다.
+10. **탐지 규칙 목록(`GET /rules`)은 VIEWER도 본다.** 그 응답의 조건(정규식·값 포함)은 마스킹하지 않는다. 규칙 정보가 알려지면 우회가 쉬워지므로 VIEWER를 신뢰하지 않는 환경이면 조회도 막아야 한다. (위협 상세의 `evidence.cond`는 이제 VIEWER에게 가려진다. 5.8.)
+11. **경보 제목은 마스킹하지 않는다.** 만들 때 계정을 넣지 않는 방식이다. 새 규칙을 만들 때 제목 형식이 계정을 담지 않는지 확인해야 한다. 출발지 IP와 호스트명은 VIEWER에게도 보인다.
+12. **시드 규칙 보정(09)은 "시드 그대로"일 때만 적용된다.** 관리자가 규칙을 한 번이라도 고치거나 켜고 끈 적이 있으면 09를 다시 실행해도 바뀌지 않는다(의도한 동작).
+13. **`/dev/detect`는 "준비된" 이벤트만 본다.** `simulate` 직후(10초 안)에는 `processed: 0`이 나올 수 있다(5.7.4). 탐지기가 돌고 있으면 `skipped: true`일 수 있다.
+14. **탐지기 상태(`DETECTOR`)를 화면에 보여 주는 곳이 없다.** DB(`service_status`)에서만 본다. 탐지기가 죽어도 경보가 오지 않는다.
+15. **탐지기를 여러 개 띄워도 빨라지지 않는다.** advisory lock으로 한 번에 한 곳만 처리한다(중복은 없다).
+16. **테스트**: `tests/test_detect_h2.py`, `test_detect_engine.py`, `test_detect_api.py`. 전달받은 전체 결과는 pytest 584 passed, 2 skipped이고 이 문서를 쓰면서 직접 돌리지는 않았다. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11).

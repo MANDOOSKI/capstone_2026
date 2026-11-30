@@ -31,11 +31,11 @@ class Config:
     AUTH_GHOST_MAX = int(os.environ.get('AUTH_GHOST_MAX', '10000'))
     # 로그인 · 비밀번호 변경(Argon2 해시 계산) 동시 처리 상한. 넘치면 즉시 429
     AUTH_MAX_CONCURRENT = int(os.environ.get('AUTH_MAX_CONCURRENT', '4'))
-    # 탐지 엔진: 실행 여부, 주기(초), 1회 읽는 이벤트 수, 기동 시 다시 확인할 과거 범위(분)
-    DETECTION_ENABLED = os.environ.get('DETECTION_ENABLED', '1') == '1'
+    # 탐지기(python -m detector): 실행 주기(초), 1회 읽는 이벤트 수
+    # 영역5 보강 D3/D5: DETECTION_ENABLED(웹 안 실행 여부)는 웹이 더 이상 탐지하지 않아 삭제,
+    #   DETECTION_STARTUP_LOOKBACK_MIN 은 설정값 detect.startup_lookback_min 으로 옮겨 삭제 (.env 에 남아 있어도 무시됨)
     DETECTION_INTERVAL_SEC = float(os.environ.get('DETECTION_INTERVAL_SEC', '10'))
     DETECTION_BATCH_SIZE = int(os.environ.get('DETECTION_BATCH_SIZE', '1000'))
-    DETECTION_STARTUP_LOOKBACK_MIN = int(os.environ.get('DETECTION_STARTUP_LOOKBACK_MIN', '60'))
     # 로그인 세션 쿠키 이름 (admin_session.token_hash = SHA-256(쿠키 값))
     SESSION_TOKEN_COOKIE = os.environ.get('SESSION_TOKEN_COOKIE', 'session_token')
     # 세션 쿠키 Secure 속성. HTTPS 로 운영할 때만 1 (HTTP 에서 켜면 쿠키가 전송되지 않음)

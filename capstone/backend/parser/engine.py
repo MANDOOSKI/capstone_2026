@@ -16,8 +16,13 @@
   4. log_type_code 는 event_type.log_type_code 를 따른다 (수집 대상 유형과 무관).
 """
 import ipaddress
+import logging
 import re
 from datetime import datetime, timedelta, timezone
+
+from services.common import REGEX_ERRORS, admin_regex, timed  # Q19 a: 관리자 정규식 실행 시간 제한
+
+log = logging.getLogger(__name__)
 
 # Syslog 헤더 (프로토콜 형식 상수). RFC5424 를 먼저 시도
 _TS3164 = r'[A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2}'
@@ -58,9 +63,9 @@ class Rule:
         self.event_type_code, self.time_format = row['event_type_code'], row['time_format']
         self.category = row.get('category')
         program = row.get('program_pattern')
-        self.program = re.compile(program) if program else None  # None = 헤더 없는 원문 전용
-        self.match = re.compile(row['match_pattern'])
-        self.extract = re.compile(row['extract_pattern'])
+        self.program = admin_regex(program) if program else None  # None = 헤더 없는 원문 전용
+        self.match = admin_regex(row['match_pattern'])
+        self.extract = admin_regex(row['extract_pattern'])
         m = dict(row['field_mapping'] or {})
         self.kv, self.template = m.pop('_kv', None), m.pop('_event_type', None)
         bad = [v for v in m.values() if v not in STD_FIELDS]
@@ -72,14 +77,13 @@ class Rule:
 def compile_rules(rows):
     """parse_rule 행 목록(priority 순) → (Rule 목록, [(규칙명, 오류)]). 잘못된 규칙은 건너뛴다.
 
-    ponytail: Python re 에는 실행 시간 제한이 없다. 관리자가 넣은 패턴의 백트래킹 폭주는 원문 길이 상한
-    (SYSLOG_MAX_MESSAGE_BYTES)으로만 묶인다. 필요하면 별도 프로세스 · 타임아웃이나 re2 로 바꿀 것.
+    Q19 a: 관리자 패턴은 regex 모듈로 컴파일하고 parse(regex_timeout=) 으로 실행 시간을 제한한다.
     """
     rules, errors = [], []
     for r in rows:
         try:
             rules.append(Rule(r))
-        except (re.error, ValueError, TypeError) as e:
+        except (*REGEX_ERRORS, ValueError, TypeError) as e:
             errors.append((r['name'], str(e)))
     return rules, errors
 
@@ -188,7 +192,7 @@ def _std_value(col, value, extra, group):
 
 
 def parse(raw, received_at, rules, event_types, tz, skew_warn_sec, match_max=None, trust_time=False,
-          self_sender=False):
+          self_sender=False, regex_timeout=None):
     """원문 1건 파싱. event_types: {event_type_code: log_type_code}. match_max: 매칭할 본문 앞 글자 수(None = 전체).
 
     발생 시각은 extract_pattern 의 time 그룹 또는 Syslog 헤더에서만 (kv 의 time= 등은 extra 로만).
@@ -197,22 +201,35 @@ def parse(raw, received_at, rules, event_types, tz, skew_warn_sec, match_max=Non
     원문 시각을 그대로 쓴다.
     category SELF_CATEGORY(SIEM 자체 기록) 규칙은 시도하지 않는다. self_sender 는 예전 호출과의 호환용이며 무시한다.
 
+    regex_timeout(초, parse.regex_timeout_ms): 관리자 정규식 1회 실행 시간 상한. program · match 가 넘으면 그 규칙은
+    불일치(다음 규칙 · 일반 규칙으로), extract 가 넘으면 ParseFail('REGEX_TIMEOUT').
+
     성공: {'rule', 'event_time', 'event_type_code', 'log_type_code', 표준 컬럼..., 'extra', 'header'}
     실패: ParseFail(code, detail, rule)
     """
+    def hit(rule, fn, text):  # Q19 a: 시간 초과 = 이 규칙 불일치
+        try:
+            return timed(fn, text, regex_timeout)
+        except TimeoutError:
+            log.warning("파싱 규칙 #%s '%s' 정규식 실행 시간 초과 — 불일치로 처리", rule.id, rule.name)
+            return None
+
     header, body = split_header(raw)
     if match_max is not None:
         body = body[:match_max]
     if header:
         program = header.get('program', '')
-        candidates = (r for r in rules if r.program is not None and r.program.fullmatch(program))
+        candidates = (r for r in rules if r.program is not None and hit(r, r.program.fullmatch, program))
     else:
         candidates = (r for r in rules if r.program is None)
     candidates = (r for r in candidates if r.category != SELF_CATEGORY)
-    rule = next((r for r in candidates if r.match.match(body)), None)
+    rule = next((r for r in candidates if hit(r, r.match.match, body)), None)
     if rule is None:
         raise ParseFail('NO_MATCHING_RULE', '일치하는 파싱 규칙이 없고 Syslog 형식도 아닙니다.')
-    m = rule.extract.match(body)
+    try:
+        m = timed(rule.extract.match, body, regex_timeout)
+    except TimeoutError:
+        raise ParseFail('REGEX_TIMEOUT', f"'{rule.name}' 필드 추출 패턴 실행 시간 초과", rule) from None
     if m is None:
         raise ParseFail('MISSING_FIELD', f"'{rule.name}' 필드 추출 패턴이 맞지 않습니다.", rule)
 

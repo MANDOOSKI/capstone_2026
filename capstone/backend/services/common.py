@@ -1,7 +1,10 @@
 """공통: 오류 응답, 위험 등급, 시간대, 현재 사용자(인증 테이블 연계), 관리자 작업 이력."""
 import hashlib
+import re
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
+
+import regex as _regex   # Q19 a: 관리자 정규식 실행 시간 제한 (requirements.txt)
 
 import psycopg
 from flask import current_app, g, has_app_context, has_request_context, jsonify, request
@@ -149,6 +152,46 @@ def require_admin(conn):
         raise ApiError(403, '관리자(ADMIN)만 변경할 수 있습니다.')
 
 
+# ───────────── 원문 · 민감 필드 공개 범위 (Q15 a · 보안점검 D2) ─────────────
+# 영역5 보강: routes/logs.py 에서 옮김. 위협 상세(services/threats.py)도 같은 판정을 쓴다.
+
+def can_see_raw(conn):
+    """원문(raw_message · normalized_json) 열람 가능 여부. ADMIN · ANALYST 만, 그 밖은 숨김(fail-closed).
+
+    원문에는 아이디 칸에 잘못 친 비밀번호(Invalid user <비밀번호>)나 URL 토큰이 들어 있을 수 있다.
+    """
+    user = current_user(conn)
+    return user is not None and user['role'] in ('ADMIN', 'ANALYST')
+
+
+# 원문을 볼 수 없는 역할에게 보여 줄 extra 키.
+# extra 에는 원문 조각(URL path 의 토큰, sudo COMMAND 인자, siren summary 등)이 들어가므로
+# 원문 내용이 아닌 메타데이터(프로그램 · 반복 · 시계 차이 · 감사 분류)만 허용한다. 새 키는 기본으로 숨겨진다.
+VIEWER_EXTRA_KEYS = frozenset({'program', 'pid', 'repeat', 'repeat_index', 'repeat_truncated',
+                               'time_skew_sec', 'claimed_time', 'action', 'menu', 'reason'})
+# 로그인 실패 계열의 user_account 는 사용자가 아이디 칸에 잘못 친 비밀번호일 수 있어 숨긴다 (성공 로그인은 실제 계정)
+MASK_USER_EVENT_TYPES = frozenset({'ssh_invalid_user', 'ssh_auth_failed', 'pam_auth_failure',
+                                   'siren_login_failed', 'siren_account_locked'})
+
+
+def mask_event_fields(row):
+    """원문을 볼 수 없는 역할용: extra 는 허용 키만(extra_masked), 로그인 실패 계열 계정은 숨김(user_masked).
+
+    row 는 event_type_code · user_account · (선택) extra 를 가진 dict. 바꾼 사본을 돌려준다.
+    """
+    out = dict(row)
+    extra = row.get('extra')
+    if isinstance(extra, dict):
+        kept = {k: v for k, v in extra.items() if k in VIEWER_EXTRA_KEYS}
+        if len(kept) != len(extra):
+            out |= {'extra': kept or None, 'extra_masked': True}
+    elif extra is not None:
+        out |= {'extra': None, 'extra_masked': True}
+    if row.get('event_type_code') in MASK_USER_EVENT_TYPES and row.get('user_account') is not None:
+        out |= {'user_account': None, 'user_masked': True}
+    return out
+
+
 def client_ip():
     """요청 IP (admin_audit_log.client_ip). 요청 밖(탐지 스레드)에서는 None."""
     return request.remote_addr if has_request_context() else None
@@ -196,3 +239,18 @@ def _json_safe(value):
     if isinstance(value, datetime):
         return iso(value)
     return value
+
+
+# ───────────── 관리자 정규식 (탐지 규칙 · 파싱 규칙) ─────────────
+REGEX_ERRORS = (re.error, _regex.error)
+
+
+def admin_regex(pattern):
+    """관리자가 넣은 정규식 컴파일 (regex 모듈: re 와 같은 문법 + 실행 시간 제한)."""
+    return _regex.compile(pattern)
+
+
+def timed(fn, text, timeout):
+    """admin_regex 패턴의 match · search · fullmatch 호출. timeout(초)을 넘으면 TimeoutError.
+    timeout 이 0 · None 이면 제한 없이 호출한다."""
+    return fn(text, timeout=timeout) if timeout else fn(text)

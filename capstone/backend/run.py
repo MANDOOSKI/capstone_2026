@@ -13,7 +13,6 @@ from routes.detection_rule import bp as detection_rule_bp
 from routes.threat_event import bp as threat_event_bp
 from routes.alert import bp as alert_bp
 from routes.code import bp as code_bp
-from services import detect
 
 FRONTEND_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist'))
 
@@ -38,7 +37,7 @@ def create_app():
     if app.config['APP_PROFILE'] == 'dev':
         from routes.dev_detect import bp as dev_detect_bp
         app.register_blueprint(dev_detect_bp)
-    detect.init_app(app)
+    # 영역5 보강 D3: 탐지 엔진은 별도 프로세스(python -m detector). 웹은 탐지하지 않는다 (dev 수동 실행: services.detect.run_once)
 
     return app
 

@@ -3,6 +3,7 @@ from flask import Blueprint, jsonify, request
 
 from database.db import get_db
 from services import alerts
+from routes.collect import page_args
 from services.common import ApiError, register_error_handlers, require_writable
 
 bp = Blueprint('alert', __name__, url_prefix='/api/alerts')
@@ -31,7 +32,8 @@ def int_arg(name, default):
 @bp.get('')
 def alert_list():
     cond = alerts.parse_search(request.args)
-    return jsonify(alerts.search(get_db(), cond, int_arg('page', 0), int_arg('size', 50)))
+    page, size = page_args()   # 영역5 보강(L1): page * size 상한 (큰 OFFSET 차단)
+    return jsonify(alerts.search(get_db(), cond, page, size))
 
 
 # 상태 필터 칩 건수 (전체 · 미확인 · 확인 · 처리 완료 · 오탐). 위험 등급 · 기간 조건만 적용

@@ -2,11 +2,13 @@
 
 값을 바꾼 뒤 최대 캐시 시간 동안은 이전 값이 쓰인다 (설계 결정 Q2).
 """
+import logging
 import threading
 import time
 
 from services.common import config_value
 
+log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _cache = {}
 _loaded_at = 0.0
@@ -21,6 +23,15 @@ def get(conn, key):
             _cache = {r['setting_key']: r['setting_value'] for r in rows}
             _loaded_at = time.monotonic()
         return _cache[key]
+
+
+def get_int(conn, key, default):
+    """보안점검(설정 형식 오류): 정수 설정. 없거나 정수가 아니면 경고를 남기고 default (매 실행이 멈추지 않게)."""
+    try:
+        return int(get(conn, key))
+    except (KeyError, ValueError, TypeError):
+        log.warning("설정 %s 가 없거나 정수가 아님 → 기본값 %s 사용", key, default)
+        return default
 
 
 def clear_cache():

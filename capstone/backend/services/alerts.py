@@ -4,7 +4,7 @@
 """
 from datetime import date, datetime, time, timedelta
 
-from .common import KST, ApiError, current_user_id, iso, truncate
+from .common import KST, ApiError, audit, current_user_id, iso, truncate
 
 # 경보 처리 상태: 미확인 → 확인 → 처리 완료 (No 147–148). 오탐 여부는 별도 컬럼.
 STATUSES = ("NEW", "ACK", "RESOLVED")
@@ -190,7 +190,11 @@ def change_status(conn, alert_id, target):
          WHERE alert_id = %s
         """, (target, target, target, alert_id))
     _history(conn, alert_id, ACTION_STATUS, current, target, None)
-    return get(conn, alert_id)
+    after = get(conn, alert_id)
+    # 영역5 보강(L6): 경보 처리도 관리자 작업 이력에 남긴다 (자체 이벤트는 DB 감시가 admin_audit_log 에서 만든다)
+    audit(conn, "경보 관리", "UPDATE", "alert", alert_id, {"status": current}, {"status": target},
+          f"경보 {after['alert_no']} 상태 변경: {current} → {target}")
+    return after
 
 
 def set_false_positive(conn, alert_id, false_positive, comment):
@@ -204,7 +208,12 @@ def set_false_positive(conn, alert_id, false_positive, comment):
                  (false_positive, alert_id))
     _history(conn, alert_id, ACTION_FALSE_POSITIVE,
              str(not false_positive).lower(), str(false_positive).lower(), comment)
-    return get(conn, alert_id)
+    after = get(conn, alert_id)
+    # 영역5 보강(L6): 오탐 지정 · 해제 감사 기록
+    audit(conn, "경보 관리", "UPDATE", "alert", alert_id, {"is_false_positive": not false_positive},
+          {"is_false_positive": false_positive, "comment": comment},
+          f"경보 {after['alert_no']} 오탐 {'지정' if false_positive else '해제'}")
+    return after
 
 
 def _find(conn, alert_id, lock=False):

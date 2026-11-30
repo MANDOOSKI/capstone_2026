@@ -121,3 +121,40 @@ def test_redos_cases_finish_quickly(env, name):
         except engine.ParseFail:
             pass
         assert time.perf_counter() - t < 1.0, f'{name}: {time.perf_counter() - t:.2f}s'
+
+
+# ───────── Q19 a: 파싱 규칙 정규식 실행 시간 제한 ─────────
+
+def _rule(name, match, extract="(?P<x>,)"):
+    rules, errors = engine.compile_rules([{"parse_rule_id": len(name), "name": name, "match_pattern": match,
+                                           "extract_pattern": extract, "field_mapping": {},
+                                           "event_type_code": "syslog_generic", "time_format": None}])
+    assert errors == []
+    return rules[0]
+
+
+SLOW = r"(.*?,){20}z"   # regex 모듈에서도 100ms 를 넘는 패턴 (측정)
+
+
+def _timed_parse(env, raw, rules):
+    t0 = time.monotonic()
+    with pytest.raises(engine.ParseFail) as f:
+        engine.parse(raw, RECEIVED, rules, env[1], tz(), skew_warn(), regex_timeout=0.1)
+    assert time.monotonic() - t0 < 1.5
+    return f.value
+
+
+def test_parse_match_timeout_falls_through_to_next_rule(env, caplog):
+    f = _timed_parse(env, "," * 60, [_rule("slow", SLOW), _rule("next", ",")])
+    assert f.rule is not None and f.rule.name == "next"          # 느린 규칙은 불일치 → 다음 규칙 시도
+    assert "정규식 실행 시간 초과" in caplog.text
+
+
+def test_parse_extract_timeout_is_parse_fail(env):
+    f = _timed_parse(env, "," * 60, [_rule("slowx", ",", extract=SLOW)])
+    assert f.code == "REGEX_TIMEOUT" and f.rule.name == "slowx"
+
+
+@pytest.mark.parametrize("pattern,raw", [(r".*.*.*.*.*=", "x" * 1000), (r"(a|a?)+$", "a" * 30 + "!")])
+def test_parse_backtracking_patterns_bounded(env, pattern, raw):
+    _timed_parse(env, raw, [_rule("p", pattern, extract="(?P<x>zzz)")])

@@ -6,3 +6,5 @@ tzdata>=2024.1
 argon2-cffi>=23.1
 # REST API 수집 주기(cron) 계산 (수집기)
 croniter>=2.0
+# 관리자 정규식(탐지 · 파싱 규칙) 실행 시간 제한 (timeout=)
+regex>=2023.0

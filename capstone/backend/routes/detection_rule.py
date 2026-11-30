@@ -3,7 +3,7 @@ from flask import Blueprint, jsonify, request
 
 from database.db import get_db
 from services import rules
-from services.common import ApiError, register_error_handlers, require_writable
+from services.common import ApiError, register_error_handlers, require_admin
 
 bp = Blueprint('detection_rule', __name__, url_prefix='/api/rules')
 register_error_handlers(bp)
@@ -31,7 +31,7 @@ def rule_get(rule_id):
 @bp.post('')
 def rule_create():
     conn = get_db()
-    require_writable(conn)
+    require_admin(conn)   # 영역5 보강(D1): 규칙은 설정 → ADMIN 만 (명세서 역할 정의 · Q15 와 같은 원칙)
     return jsonify(rules.create_rule(conn, body())), 201
 
 
@@ -39,7 +39,7 @@ def rule_create():
 @bp.put('/<int:rule_id>')
 def rule_update(rule_id):
     conn = get_db()
-    require_writable(conn)
+    require_admin(conn)   # 영역5 보강(D1): 규칙은 설정 → ADMIN 만 (명세서 역할 정의 · Q15 와 같은 원칙)
     return jsonify(rules.update_rule(conn, rule_id, body()))
 
 
@@ -50,7 +50,7 @@ def rule_active(rule_id):
     if not isinstance(active, bool):
         raise ApiError.bad_request('is_active 값은 true 또는 false 여야 합니다.')
     conn = get_db()
-    require_writable(conn)
+    require_admin(conn)   # 영역5 보강(D1): 규칙은 설정 → ADMIN 만 (명세서 역할 정의 · Q15 와 같은 원칙)
     return jsonify(rules.set_active(conn, rule_id, active))
 
 
@@ -58,6 +58,6 @@ def rule_active(rule_id):
 @bp.delete('/<int:rule_id>')
 def rule_delete(rule_id):
     conn = get_db()
-    require_writable(conn)
+    require_admin(conn)   # 영역5 보강(D1): 규칙은 설정 → ADMIN 만 (명세서 역할 정의 · Q15 와 같은 원칙)
     rules.delete_rule(conn, rule_id)
     return '', 204

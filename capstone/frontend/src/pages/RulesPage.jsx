@@ -29,7 +29,9 @@ const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
 
 const twoCol = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }
 
-export default function RulesPage() {
+export default function RulesPage({ me }) {
+  // 영역5 보강(D1): 규칙 변경은 ADMIN 만. 화면 처리는 편의용이고 최종 판정은 서버
+  const isAdmin = me?.role === 'ADMIN'
   const [tab, setTab] = useState('rules')
   const [rules, setRules] = useState([])
   const [logTypes, setLogTypes] = useState([])
@@ -148,7 +150,7 @@ export default function RulesPage() {
           <h1>위협 탐지 규칙</h1>
           <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>활성화된 규칙만 정규화 이벤트에 적용 · 조건 충족 시 위협 이벤트와 경보 생성</div>
         </div>
-        <button className="btn pri" onClick={startNew}>규칙 등록</button>
+        {isAdmin && <button className="btn pri" onClick={startNew}>규칙 등록</button>}
       </header>
 
       <div className="tabs" role="tablist" aria-label="탐지 탭">
@@ -172,11 +174,13 @@ export default function RulesPage() {
                       <td className="mono" style={{ fontSize: 12 }}>{r.condition_text}</td>
                       <td><span className={`b ${sev(r.severity).cls}`}>{sev(r.severity).label}</span></td>
                       <td>
-                        <button className={r.is_active ? 'sw on' : 'sw'} aria-pressed={r.is_active} onClick={() => toggle(r)}>
-                          <span className="track"><span className="knob" /></span>{r.is_active ? '활성' : '비활성'}
-                        </button>
+                        {isAdmin ? (
+                          <button className={r.is_active ? 'sw on' : 'sw'} aria-pressed={r.is_active} onClick={() => toggle(r)}>
+                            <span className="track"><span className="knob" /></span>{r.is_active ? '활성' : '비활성'}
+                          </button>
+                        ) : <span className={`b ${r.is_active ? 'ok' : 'info'}`}>{r.is_active ? '활성' : '비활성'}</span>}
                       </td>
-                      <td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => startEdit(r)}>수정</button>{' '}<button className="btn sm danger" onClick={() => remove(r)}>삭제</button></td>
+                      <td style={{ textAlign: 'right' }}>{isAdmin && <><button className="btn sm" onClick={() => startEdit(r)}>수정</button>{' '}<button className="btn sm danger" onClick={() => remove(r)}>삭제</button></>}</td>
                     </tr>
                   ))}
                   {!rules.length && <tr><td colSpan={6} className="muted">등록된 탐지 규칙이 없습니다.</td></tr>}
@@ -184,6 +188,11 @@ export default function RulesPage() {
               </table>
             </div>
           </div>
+          {!isAdmin ? (
+            <div className="card" style={{ flex: '1 1 340px' }}>
+              <p className="muted" style={{ margin: 0 }}>탐지 규칙 변경은 관리자만 할 수 있습니다</p>
+            </div>
+          ) : (
           <form className="card stack" style={{ flex: '1 1 340px', gap: 12 }} aria-label={editing ? '탐지 규칙 수정' : '탐지 규칙 등록'} onSubmit={submit}>
             <h2>{editing ? `규칙 수정 (v${editing.version})` : '규칙 등록'}</h2>
             <div className="field"><label htmlFor="rn">규칙 이름 (필수)</label><input id="rn" name="name" type="text" required maxLength={100} placeholder="예: SSH 반복 인증 실패" value={form.name} onChange={change} /></div>
@@ -222,6 +231,7 @@ export default function RulesPage() {
               </select></div>
             <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn" onClick={startNew}>취소</button><button type="submit" className="btn pri">{editing ? '저장' : '등록'}</button></div>
           </form>
+          )}
         </div>
       )}
 
@@ -234,7 +244,7 @@ export default function RulesPage() {
                 <tbody>
                   {threats.map((d) => (
                     <tr key={d.threat_id} className={d.threat_id === sel ? 'sel' : undefined} onClick={() => setSel(d.threat_id)} style={{ cursor: 'pointer' }}>
-                      <td className="mono">{formatTime(d.detected_at)}</td><td>{d.rule_name}</td><td className="mono">{d.group_key ?? '-'}</td><td><span className={`b ${sev(d.severity).cls}`}>{sev(d.severity).label}</span></td>
+                      <td className="mono">{formatTime(d.detected_at)}</td><td>{d.rule_name}</td><td className="mono">{d.group_key_masked ? <span className="muted">(숨김)</span> : (d.group_key ?? '-')}</td><td><span className={`b ${sev(d.severity).cls}`}>{sev(d.severity).label}</span></td>
                     </tr>
                   ))}
                   {!threats.length && <tr><td colSpan={4} className="muted">탐지된 위협이 없습니다.</td></tr>}
@@ -248,12 +258,14 @@ export default function RulesPage() {
               <div style={{ display: 'grid', gridTemplateColumns: '96px minmax(0, 1fr)', gap: '6px 12px', fontSize: 13 }}>
                 <span className="muted">규칙</span><span>{detail.threat.rule_name} <span className="muted small">v{detail.rule_version}</span></span>
                 <span className="muted">적용 조건</span><span className="mono">{detail.evidence?.cond ?? '-'}</span>
-                <span className="muted">관측값</span><span className="mono" style={{ color: '#FFB677' }}>{detail.evidence?.observed ?? '-'}</span>
+                <span className="muted">관측값</span><span className="mono" style={{ color: '#FFB677' }}>{detail.evidence?.observed_masked ? '(숨김)' : (detail.evidence?.observed ?? '-')}</span>
                 <span className="muted">경보</span>
                 <span>{detail.alert ? <a href="#alerts">{detail.alert.alert_no} ({ALERT_STATUS[detail.alert.status]}{detail.alert.is_false_positive ? ' · 오탐' : ''})</a> : '경보 없음 (경보 정책)'}</span>
               </div>
               <div className="field"><label>관련 로그 원문 (최근 {detail.logs.length}건 / 전체 {detail.linked_log_count}건)</label>
-                <pre className="code">{detail.logs.map((l) => l.raw_message ?? '(원문 없음)').join('\n')}</pre></div>
+                {detail.logs.some((l) => l.masked)
+                  ? <p className="muted" role="status" style={{ margin: 0 }}>원문은 분석가 이상만 볼 수 있습니다</p>
+                  : <pre className="code">{detail.logs.map((l) => l.raw_message ?? '(원문 없음)').join('\n')}</pre>}</div>
             </div>
           )}
         </div>

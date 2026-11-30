@@ -9,6 +9,7 @@ from datetime import timedelta
 from flask import Blueprint, current_app, jsonify
 
 from database.db import get_db, jsonb
+from services import detect   # 영역5 보강(L7)
 from services.common import KST, ApiError, now_utc, register_error_handlers
 
 bp = Blueprint("dev_detect", __name__, url_prefix="/api/dev")
@@ -20,6 +21,8 @@ TARGETS = {
     "db-01": ("10.0.0.21", "SYSTEM"),
     "web-01": ("10.0.0.31", "WEB"),
 }
+
+DEV_TARGET_PREFIX = "dev-"   # 영역5 보강(L7): 시험용 대상 이름 접두어 (실제 대상과 구분)
 
 SCENARIOS = ("ssh-bruteforce", "sudo-root", "offhours-login", "user-created", "web-admin-scan")
 
@@ -71,7 +74,8 @@ def detect_now():
 
     simulate 로 넣은 데이터는 요청 종료 시 COMMIT 되므로, simulate 응답을 받은 뒤 호출한다.
     """
-    return jsonify(current_app.extensions["detection_engine"].run_all())
+    # 영역5 보강(L7): 웹에서는 탐지 스레드가 돌지 않으므로 탐지기와 같은 커서 · 잠금을 쓰는 1회 실행 함수를 부른다
+    return jsonify(detect.run_once(current_app.config))
 
 
 def _save(conn, t, host, log_type, event_type, src_ip, user, extra, body):
@@ -108,16 +112,20 @@ def _save(conn, t, host, log_type, event_type, src_ip, user, extra, body):
 
 
 def _target(conn, name):
-    """테스트용 수집 대상 조회, 없으면 생성."""
+    """테스트용 수집 대상 조회, 없으면 생성.
+
+    영역5 보강(L7): 이름에 DEV_TARGET_PREFIX 를 붙이고 비활성(is_active=FALSE)으로 만든다.
+    실제 장비와 IP 가 겹쳐도 수집기가 이 대상으로 진짜 로그를 받지 않게.
+    """
     row = conn.execute("SELECT target_id FROM collect_target WHERE name = %s AND deleted_at IS NULL",
-                       (name,)).fetchone()
+                       (DEV_TARGET_PREFIX + name,)).fetchone()
     if row:
         return row["target_id"]
     ip, log_type = TARGETS[name]
     return conn.execute(
         """
         INSERT INTO collect_target (name, ip_address, description, log_type_code, collect_method,
-                                    syslog_protocol, syslog_port)
-        VALUES (%s, %s::inet, '개발용 테스트 대상', %s, 'SYSLOG', 'UDP', 514)
+                                    syslog_protocol, syslog_port, is_active)
+        VALUES (%s, %s::inet, '개발용 테스트 대상', %s, 'SYSLOG', 'UDP', 514, FALSE)
         RETURNING target_id
-        """, (name, ip, log_type)).fetchone()["target_id"]
+        """, (DEV_TARGET_PREFIX + name, ip, log_type)).fetchone()["target_id"]   # 영역5 보강(L7)

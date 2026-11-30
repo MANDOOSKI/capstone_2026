@@ -3,6 +3,7 @@ from flask import Blueprint, jsonify, request
 
 from database.db import get_db
 from services import threats
+from routes.collect import page_args
 from services.common import ApiError, register_error_handlers
 
 bp = Blueprint('threat_event', __name__, url_prefix='/api/threats')
@@ -22,9 +23,10 @@ def int_arg(name, default=None):
 # 탐지된 위협 목록 (No 139: 탐지 시각 · 규칙 · 위험 등급). 예: GET /api/threats?severity=HIGH&page=0&size=50
 @bp.get('')
 def threat_list():
+    page, size = page_args()   # 영역5 보강(L1): page * size 상한 (큰 OFFSET 차단)
     return jsonify(threats.search(
         get_db(), rule_id=int_arg('rule_id'), severity=request.args.get('severity') or None,
-        page=int_arg('page', 0), size=int_arg('size', 50)))
+        page=page, size=size))
 
 
 # 탐지 근거 및 관련 로그 원문 (No 141). logs = 관련 로그 원문 건수 (기본 3, 최대 100)

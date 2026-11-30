@@ -13,7 +13,13 @@ op   : eq, ne, contains, regex, in(value = 배열), between / not_between(숫자
 """
 import re
 
+try:   # 영역5 보강: 위험한 정규식 판별(H1)에 정규식 구문 분석기 사용 (3.11+ 는 re._parser)
+    import re._parser as _sre_parse
+except ImportError:
+    import sre_parse as _sre_parse
+
 from database.db import jsonb
+from . import settings
 from .common import (
     AUDIT_CREATE, AUDIT_DELETE, AUDIT_UPDATE, SEVERITIES, ApiError, audit, blank_to_none,
     current_user_id, iso,
@@ -33,6 +39,8 @@ FIELDS = {"event_type_code", "log_type_code", "target_id", "source_ip", "dest_ip
 OPS = {"eq", "ne", "contains", "regex", "in", "between", "not_between", "hour_between", "hour_not_between"}
 HOUR_OPS = {"hour_between", "hour_not_between"}
 RANGE = re.compile(r"\s*(-?\d+)\s*-\s*(-?\d+)\s*")
+# 영역5 보강(H1): 위험한 정규식 거절 문구
+DANGEROUS_REGEX = "탐지 시간이 폭증할 수 있는 정규식입니다(중첩 반복). 패턴을 단순하게 바꾸세요"
 
 
 def is_valid_field(field):
@@ -304,6 +312,10 @@ def _validate(conn, req):
     suppress = _int(req.get("suppress_sec"), "중복 억제 시간은 정수로 입력하세요.")
     if suppress is not None and suppress < 0:
         raise ApiError.bad_request("중복 억제 시간은 0 이상이어야 합니다.")
+    # 영역5 보강(L5): 억제 시간 상한 (너무 길면 같은 그룹 키의 탐지가 사실상 꺼진다)
+    suppress_max = int(settings.get(conn, "detect.suppress_max_sec"))
+    if suppress is not None and suppress > suppress_max:
+        raise ApiError.bad_request(f"중복 억제 시간은 {suppress_max}초 이하로 입력하세요.")
     mitre = blank_to_none(_str(req.get("mitre_technique")))
     if mitre and len(mitre) > 20:
         raise ApiError.bad_request("ATT&CK 기법은 20자 이하로 입력하세요.")
@@ -322,7 +334,11 @@ def _validate(conn, req):
     conditions = req.get("conditions") or []
     if not isinstance(conditions, list):
         raise ApiError.bad_request("입력값을 확인하세요.")
-    conditions = [_validate_condition(c) for c in conditions]
+    # 영역5 보강(L5): 조건 개수 상한 (이벤트마다 모든 조건을 평가하므로)
+    conditions_max = int(settings.get(conn, "detect.rule_conditions_max"))
+    if len(conditions) > conditions_max:
+        raise ApiError.bad_request(f"조건은 {conditions_max}개 이하로 입력하세요.")
+    conditions = [_validate_condition(conn, c) for c in conditions]
 
     threshold_method = method == "THRESHOLD"
     if threshold_method:
@@ -333,6 +349,13 @@ def _validate(conn, req):
             raise ApiError.bad_request("시간 창을 입력하세요.")
         if threshold is None:
             raise ApiError.bad_request("임계 횟수를 입력하세요.")
+        # 영역5 보강(L5): 시간 창이 길수록 탐지 1회에 읽는 이벤트가 늘어난다
+        window_max = int(settings.get(conn, "detect.time_window_max_sec"))
+        if window > window_max:
+            raise ApiError.bad_request(f"시간 창은 {window_max}초 이하로 입력하세요.")
+        # 영역5 보강(L5): 유형 조건이 없으면 시간 창 안의 모든 이벤트를 읽게 된다
+        if event_type is None and log_type is None:
+            raise ApiError.bad_request("반복 행위 탐지는 이벤트 유형 또는 로그 유형 중 하나가 필요합니다.")
     elif event_type is None and not conditions:
         raise ApiError.bad_request("조건 기반 탐지는 이벤트 유형 또는 조건이 하나 이상 필요합니다.")
 
@@ -363,7 +386,7 @@ def _validate(conn, req):
     }
 
 
-def _validate_condition(c):
+def _validate_condition(conn, c):   # 영역5 보강: 설정값(상한) 조회용 conn
     if not isinstance(c, dict):
         raise ApiError.bad_request("입력값을 확인하세요.")
     field = blank_to_none(_str(c.get("field")))
@@ -384,16 +407,113 @@ def _validate_condition(c):
     if op == "in":
         if not isinstance(value, list) or not value:
             raise ApiError.bad_request("'목록 중 하나'는 값이 하나 이상 필요합니다.")
+        # 영역5 보강(L5): 목록 길이 상한
+        in_max = int(settings.get(conn, "detect.in_list_max"))
+        if len(value) > in_max:
+            raise ApiError.bad_request(f"'목록 중 하나'의 값은 {in_max}개 이하로 입력하세요.")
         return {"field": field, "op": op, "value": value}
 
     text = as_text(value)
     if text is None:
         raise ApiError.bad_request(f"조건 값을 입력하세요: {field}")
     if op == "regex":
+        # 영역5 보강(H1): 길이 상한 · 중첩 반복(ReDoS) 거절. 실행 시간 제한은 탐지 엔진(코더 A)이 따로 건다
+        regex_max = int(settings.get(conn, "detect.regex_max_len"))
+        if len(text) > regex_max:
+            raise ApiError.bad_request(f"정규식은 {regex_max}자 이하로 입력하세요.")
         try:
             re.compile(text)
         except re.error:
             raise ApiError.bad_request(f"정규식 형식 오류: {text}") from None
+        if dangerous_regex(text):
+            raise ApiError.bad_request(DANGEROUS_REGEX)
     if (hour_op or op.endswith("between")) and not RANGE.fullmatch(text):
         raise ApiError.bad_request('범위는 "9-18" 형식으로 입력하세요.')
+    if hour_op or op.endswith("between"):
+        # 영역5 보강(L4): 범위 순서 · 시각 범위 (뒤집힌 범위는 항상 거짓/참이 돼 규칙이 의미 없어진다)
+        lo, hi = (int(x) for x in RANGE.fullmatch(text).groups())
+        if hour_op and not 0 <= lo < hi <= 24:
+            raise ApiError.bad_request("시각 범위는 0 이상 24 이하이고 시작이 끝보다 작아야 합니다. 예: 9-18")
+        if not hour_op and not lo < hi:
+            raise ApiError.bad_request("범위는 시작이 끝보다 작아야 합니다.")
     return {"field": field, "op": op, "value": value}
+
+
+# 영역5 보강(H1): 위험한 정규식(재앙적 역추적) 판별 — 휴리스틱.
+# 무제한 반복(* · + · {n,}) 안에 (1) 또 다른 반복(최대 2회 이상)이 있거나 (2) 빈 선택지 · 첫 요소가 같은 선택지가 있으면 거절.
+# 예: (a+)+, (a*)*, (a+)*, (a{2,})+, (a|a)*, (a|aa)+. 패턴 문자열 대신 정규식 구문 분석 결과(sre_parse)를 본다.
+# 한계: 완벽하지 않다. 겹치는 문자 집합의 선택지, 유한하지만 큰 반복({1,1000}) 안의 반복, 역참조 등은 놓칠 수 있고,
+# 일부 안전한 패턴(첫 글자만 같은 선택지 등)을 거절할 수 있다. 실행 쪽 시간 제한(코더 A)과 함께 쓴다.
+_REPEATS = {_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT}
+if hasattr(_sre_parse, "POSSESSIVE_REPEAT"):
+    _REPEATS.add(_sre_parse.POSSESSIVE_REPEAT)
+
+
+def dangerous_regex(pattern):
+    try:
+        tree = _sre_parse.parse(pattern)
+    except Exception:   # re.compile 이 통과한 뒤라 드묾. 판별할 수 없으면 실행 쪽 제한에 맡긴다
+        return False
+    return _walk(list(tree), False)
+
+
+def _children(op, av):
+    if op == _sre_parse.SUBPATTERN:
+        return [av[-1]]
+    if op == _sre_parse.BRANCH:
+        return av[1]
+    if op in (_sre_parse.ASSERT, _sre_parse.ASSERT_NOT):
+        return [av[1]]
+    if op == _sre_parse.GROUPREF_EXISTS:
+        return [x for x in av[1:] if x is not None]
+    return []
+
+
+def _walk(items, inside_unbounded):
+    for op, av in items:
+        if op in _REPEATS:
+            if inside_unbounded and av[1] > 1:
+                return True                       # 무제한 반복 안의 반복
+            unbounded = av[1] == _sre_parse.MAXREPEAT
+            if unbounded and _ambiguous_branch(list(av[2])):
+                return True
+            if _walk(list(av[2]), inside_unbounded or unbounded):
+                return True
+            continue
+        if op == _sre_parse.BRANCH and inside_unbounded and _ambiguous(av[1]):
+            return True
+        for child in _children(op, av):
+            if _walk(list(child), inside_unbounded):
+                return True
+    return False
+
+
+def _ambiguous(alternatives):
+    alts = [list(a) for a in alternatives]
+    if any(not a for a in alts):
+        return True    # 빈 선택지: (a|a)* · (a|aa)+ 는 공통 접두어가 앞으로 빠지면서 빈 선택지가 남는다
+    firsts = [repr(a[0]) for a in alts]
+    return len(set(firsts)) != len(firsts)
+
+
+def _ambiguous_branch(items):
+    """반복 대상 바로 안(그룹 포함)의 선택지가 모호한지."""
+    for op, av in items:
+        if op == _sre_parse.BRANCH and _ambiguous(av[1]):
+            return True
+        if op == _sre_parse.SUBPATTERN and _ambiguous_branch(list(av[-1])):
+            return True
+    return False
+
+
+if __name__ == "__main__":   # 자가 확인: python -m services.rules
+    bad = [r"(a+)+", r"(a*)*", r"(a+)*", r"(a{2,})+", r"(a|a)*", r"(a|aa)+", r"(.*a)+", r"(?:x+y?)+",
+           r"((ab)+)*", r"(\d+\s?)+$", r"(a|b|ab)*c"]
+    good = [r"\d+\s+\w+", r"(\d{1,3}\.){3}\d{1,3}", r"(a|b)*c", r"^Failed password for (invalid user )?\S+",
+            r"(ab|ac)+", r"[a-z]+@[a-z]+", r"(?:GET|POST) /admin", r"sudo: .* COMMAND=/bin/(ba)?sh"]
+    for p in bad:
+        assert dangerous_regex(p), p
+    for p in good:
+        assert not dangerous_regex(p), p
+    print("ok")
+

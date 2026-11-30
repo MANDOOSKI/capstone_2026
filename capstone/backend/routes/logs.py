@@ -16,7 +16,7 @@ from psycopg import errors
 from database.db import get_db
 from routes.collect import int_arg, page_args, service_state
 from services import settings
-from services.common import (KST, SEVERITIES, ApiError, audit, config_value, current_user, iso,
+from services.common import (KST, SEVERITIES, ApiError, audit, can_see_raw, config_value, iso, mask_event_fields,
                              register_error_handlers, require_writable)
 
 bp = Blueprint('logs', __name__, url_prefix='/api/logs')
@@ -96,15 +96,6 @@ def fail_code(s):
     if s and not FAIL_CODE.fullmatch(s):
         raise ApiError.bad_request('실패 사유 코드 형식이 올바르지 않습니다.')
     return s or None
-
-
-def can_see_raw(conn):
-    """원문(raw_message · normalized_json) 열람 가능 여부 (Q15 a · 보안점검 D2). ADMIN · ANALYST 만, 그 밖은 숨김(fail-closed).
-
-    원문에는 아이디 칸에 잘못 친 비밀번호(Invalid user <비밀번호>)나 URL 토큰이 들어 있을 수 있다.
-    """
-    user = current_user(conn)
-    return user is not None and user['role'] in ('ADMIN', 'ANALYST')
 
 
 def _preview(row, show):
@@ -209,30 +200,9 @@ EVENT_FROM = """
 """
 
 
-# 원문을 볼 수 없는 역할(can_see_raw=False)에게 보여 줄 extra 키 (Q15 · 보안 재확인).
-# extra 에는 원문 조각(URL path 의 토큰, sudo COMMAND 인자, siren summary 등)이 들어가므로
-# 원문 내용이 아닌 메타데이터(프로그램 · 반복 · 시계 차이 · 감사 분류)만 허용한다. 새 키는 기본으로 숨겨진다.
-VIEWER_EXTRA_KEYS = frozenset({'program', 'pid', 'repeat', 'repeat_index', 'repeat_truncated',
-                               'time_skew_sec', 'claimed_time', 'action', 'menu', 'reason'})
-# 로그인 실패 계열의 user_account 는 사용자가 아이디 칸에 잘못 친 비밀번호일 수 있어 숨긴다 (성공 로그인은 실제 계정)
-MASK_USER_EVENT_TYPES = frozenset({'ssh_invalid_user', 'ssh_auth_failed', 'pam_auth_failure',
-                                   'siren_login_failed', 'siren_account_locked'})
-
-
 def _event(row, show):
     out = row | {'event_time': iso_us(row['event_time']), 'raw_received_at': iso_us(row['raw_received_at'])}
-    if show:
-        return out
-    extra = row['extra']
-    if isinstance(extra, dict):
-        kept = {k: v for k, v in extra.items() if k in VIEWER_EXTRA_KEYS}
-        if len(kept) != len(extra):
-            out |= {'extra': kept or None, 'extra_masked': True}
-    elif extra is not None:
-        out |= {'extra': None, 'extra_masked': True}
-    if row['event_type_code'] in MASK_USER_EVENT_TYPES and row['user_account'] is not None:
-        out |= {'user_account': None, 'user_masked': True}
-    return out
+    return out if show else mask_event_fields(out)   # 판정 · 허용 키는 services.common (위협 상세와 공용)
 
 
 @bp.get('/events')

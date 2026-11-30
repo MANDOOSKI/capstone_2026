@@ -276,7 +276,9 @@ INSERT INTO system_setting (setting_key, setting_value, description) VALUES
     ('parse.self_target_name',    '"SIEM 자체 기록"',
      'SIEM 자체 이벤트(siren_*)를 담는 내부 수집 대상 이름. 파서가 없으면 만든다 (FILE_UPLOAD · 127.0.0.1)'),
     ('parse.self_watch_lag_sec',  '5',
-     'SIEM 자체 이벤트 DB 감시: created_at 이 이 초 지난 행만 읽는다 (커밋 순서가 ID 순서와 달라 생기는 누락 방지)')
+     'SIEM 자체 이벤트 DB 감시: created_at 이 이 초 지난 행만 읽는다 (커밋 순서가 ID 순서와 달라 생기는 누락 방지)'),
+    ('parse.regex_timeout_ms',    '100',
+     '파싱 규칙 정규식 1회 실행 시간 상한(ms). match 가 넘으면 그 규칙 불일치, 필드 추출이 넘으면 REGEX_TIMEOUT 실패')
 ON CONFLICT (setting_key) DO NOTHING;
 
 -- 반복 펼치기 상한 기본값 100 → 10 (sshd MaxAuthTries 수준). 관리자가 바꾼 값은 유지: 100 일 때만
