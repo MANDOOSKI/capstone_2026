@@ -4,7 +4,7 @@
 
 > 기준: 실제 코드(브랜치별 최신). 설계 결정(Q 번호)과 코드가 다르면 코드를 기준으로 썼다.
 > 경로는 `capstone/` 기준이다. 예: `backend/services/auth.py`
-> 영역이 늘면 이 파일에 장을 추가한다(4장 분석·위험 등급, 5장 탐지·경보는 있다. 영역 8의 시스템 설정 등은 아직 장이 없다).
+> 영역이 늘면 이 파일에 장을 추가한다(4장 분석·위험 등급, 5장 탐지·경보, 6장 통합 대시보드는 있다. 영역 8의 시스템 설정 등은 아직 장이 없다).
 
 ---
 
@@ -22,6 +22,8 @@
   - 4.1 개요·No 매핑 / 4.2 구성 파일 / 4.3 목록과 상세 / 4.4 3줄 요약 / 4.5 연관 이벤트 / 4.6 위험 등급 재정의 / 4.7 API / 4.8 권한과 VIEWER 마스킹 / 4.9 테이블과 기록 규칙 / 4.10 설계 근거 / 4.11 운영 / 4.12 검증 결과
 - [5장 탐지·경보](#5장-탐지경보) (No 117–152)
   - 5.1 개요·No 매핑 / 5.2 구성 파일 / 5.3 탐지기 구조 / 5.4 탐지 규칙 / 5.5 탐지 흐름 / 5.6 위협 이벤트와 경보 / 5.7 API / 5.8 권한과 VIEWER 마스킹 / 5.9 입력 검증과 ReDoS 방어 / 5.10 설계 근거 / 5.11 운영 / 5.12 검증 결과
+- [6장 통합 대시보드](#6장-통합-대시보드) (No 153–186)
+  - 6.1 개요·No 매핑 / 6.2 구성 파일 / 6.3 위젯과 데이터 원천 / 6.4 시간별 사전 집계 / 6.5 기간과 추이 / 6.6 API / 6.7 권한과 마스킹 / 6.8 화면 / 6.9 테이블·기록 규칙 / 6.10 설계 근거 / 6.11 운영 / 6.12 검증 결과
 - [부록 A 설정값 목록](#부록-a-설정값-목록) / [부록 B API 목록](#부록-b-api-목록) / [부록 C 알려진 한계](#부록-c-알려진-한계)
 
 (2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장은 영역 번호 순서에 맞춰 3장과 5장 사이에 있고, 4장의 위협·경보는 5장이 만든다.)
@@ -40,17 +42,17 @@ flowchart LR
     WEB -- "업로드 접수, 자체 기록 사본(syslog)" --> DB[("PostgreSQL<br/>raw_log · normalized_event<br/>collect_job · parse_result ...")]
     COL -- "raw_log 저장, 업로드 적재" --> DB
     PAR["파서<br/>python -m parser"] -- "PENDING → 이벤트, 자체 이벤트(DB 감시)" --> DB
-    DET["탐지기<br/>python -m detector"] -- "이벤트 → 위협 · 경보" --> DB
+    DET["탐지기<br/>python -m detector"] -- "이벤트 → 위협 · 경보, 대시보드 시간별 집계" --> DB
 ```
 
 네 프로세스는 **DB로만** 만난다. 서로 직접 호출하지 않으므로 하나를 재시작해도 나머지가 계속 돈다.
 
 | 프로세스 | 실행 | 하는 일 | 상태 표시 |
 |---|---|---|---|
-| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 규칙 관리·경보 처리·분석·위험 등급 재정의 API (4·5장) | `/api/health` |
+| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 규칙 관리·경보 처리·분석·위험 등급 재정의 API (4·5장), 대시보드 조회·화면 설정 API (6장) | `/api/health` |
 | 수집기 | `python -m collector` | Syslog 수신, REST 수집, 업로드 적재 (2장) | `service_status` `COLLECTOR` |
 | 파서 | `python -m parser` | `raw_log`(PENDING) → `normalized_event`, SIEM 자체 이벤트(DB 감시) (3장) | `service_status` `PARSER` |
-| 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
+| 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 탐지 뒤에 **대시보드 시간별 집계**(6장)도 한다. 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
 
 데이터 흐름(한 줄): 장비 → (Syslog) 수집기 → `raw_log`(`parse_status=PENDING`) → 파서 → `normalized_event`(+ `parse_result`) → 탐지 → 위협 이벤트·경보. SIEM 자신의 로그인·관리자 작업은 `login_history`·`admin_audit_log`를 파서가 직접 읽어 `siren_*` 이벤트로 만든다(DB 감시, 3.9). 같은 내용이 로컬 syslog로도 사본이 나간다.
 
@@ -63,8 +65,9 @@ flowchart LR
 | 3 | 로그 조회 및 파싱·정규화 | 55–85 | `parse_rule`, `parse_result`, `event_type`, `normalized_event` |
 | 4 | 로그 분석 및 위험 등급 관리 | 86–116 | `severity_override`, `threat_event`(`flow_summary`), `alert`·`alert_history`(`SEVERITY`) |
 | 5 | 탐지·경보 | 117–152 | `detection_rule`, `threat_event`, `threat_event_link`, `alert`, `alert_history`, `alert_policy`, `parse_cursor` |
+| 6 | 통합 대시보드 | 153–186 | `user_preference`(TB_22), `stat_event_hourly`(TB_23), `stat_raw_hourly`, `stat_hour_state`, `parse_cursor`(`dashboard_dirty`) |
 
-분석·위험 등급(영역 4)은 4장, 탐지·경보(영역 5)는 5장이다. 4장은 5장이 만든 위협·경보를 읽는다.
+분석·위험 등급(영역 4)은 4장, 탐지·경보(영역 5)는 5장, 통합 대시보드(영역 6)는 6장이다. 4장은 5장이 만든 위협·경보를 읽고, 6장은 1~5장의 데이터를 요약해 보여 준다.
 
 ### 0.3 설정 원칙
 
@@ -106,18 +109,19 @@ flowchart LR
 | 08 | `08_parse.sql` | `parse_rule`, `parse_result`, 이벤트 유형, 기본 규칙, 파싱 설정, `ensure_partitions()` 확장 | 가능 |
 | 09 | `09_detect.sql` | 탐지 보강: 시드 규칙 보정 2건, `detect.*` 설정값 10개 (05, 06, 08 다음) | 가능 |
 | 10 | `10_analysis.sql` | 영역 4: `severity_override`, 인덱스, `analysis.*` 설정값 6개 (01, 05, 06 다음, 99 앞) | 가능 |
+| 11 | `11_dashboard.sql` | 영역 6: `user_preference`, `stat_event_hourly`, `stat_raw_hourly`, `ix_raw_log_received`, `dashboard.*` 설정값 7개 (01, 02, 04, 06, 08 다음, 99 앞) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
 - 하나라도 실패하면 `--single-transaction`으로 전체 롤백.
 - 롤·DB 이름은 **환경변수 > `backend/.env` > 기본값** 순서: `DB_USER`(앱 롤, 필수), `DB_OWNER`(소유자 롤, 기본 `siren_db`), `DB_TEST_NAME`(`--test`가 만드는 DB, 기본 `siren_test`). 식별자 형식(영문·숫자·밑줄)만 허용한다.
 - `99_grants.sql`은 psql 변수 `app_role`을 받는다. `init_db.sh`가 `DB_USER`를 `-v app_role=...`로 넘긴다. 직접 실행할 때는 변수를 줘야 한다.
-- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다(10이 만든 `severity_override` 포함).
+- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다(10이 만든 `severity_override`, 11이 만든 `user_preference`·`stat_*` 포함).
 - **`ensure_partitions(n)`**: 이번 달부터 n개월 뒤까지 `raw_log`·`normalized_event`·`parse_result`의 월 파티션을 만들고 DEFAULT에 쌓인 해당 월 행을 새 파티션으로 옮긴다. 소유자 롤로 실행하며 PUBLIC의 실행 권한은 회수했고 `search_path`를 고정했다. 정의가 07(2개 테이블)과 08(3개 테이블)에 있으므로 **07 뒤에는 08도 함께** 실행한다. 정기 실행 타이머는 설치 단계에서 붙인다.
 - 파티션 경계는 UTC, 화면 날짜·수집 구간·통계 날짜는 KST다.
 
@@ -131,7 +135,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 (.venv) user@vm:~/바탕화면/capstone/backend$ flask --app run create-admin admin --name 관리자 --role ADMIN   # 첫 계정(1.9)
 ```
 
-- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다. 탐지기가 꺼져 있으면 이벤트는 쌓이고 경보만 안 생기며, 켜면 커서(`parse_cursor`) 이후부터 따라잡는다.
+- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다. 탐지기가 꺼져 있으면 이벤트는 쌓이고 경보만 안 생기며(대시보드 시간별 집계도 멈춘다), 켜면 커서(`parse_cursor`) 이후부터 따라잡는다.
 - 웹의 디버거는 `FLASK_DEBUG=1`일 때만 켜진다(운영에서는 반드시 0). 개발용 API(`/api/dev/*`)는 `APP_PROFILE=dev`일 때만 등록되고 ADMIN만 쓸 수 있다.
 - 운영의 서비스화(systemd 유닛, 포트 514)는 2.8.3. 설치 스크립트(`install.sh`)가 계정 생성·유닛 등록·파티션 타이머를 묶을 예정이다.
 - **pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다**(3.11). 테스트 DB는 `./init_db.sh --test`.
@@ -151,6 +155,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 | 연관 이벤트(계정 기준) 조회(영역 4) | O | O | X |
 | 위험 등급 재정의 요청·본인 요청 취소(영역 4) | O | O | X |
 | 위험 등급 재정의 승인·반려(요청자 본인 제외, 영역 4) | O | X | X |
+| 대시보드 조회, 내 화면 설정(영역 6) | O | O | O (계정 없음, 6.7) |
 | 탐지 규칙 등록·수정·활성화·삭제(영역 5) | O | X | X |
 | 경보 상태 변경·오탐 지정(영역 5) | O | O | X |
 | 위협 상세의 원문·계정·관측값(영역 5) | O | O | X (마스킹, 5.8) |
@@ -1820,6 +1825,7 @@ flowchart LR
 - **heartbeat**(`DETECTOR` 행): 별도 스레드가 `detect.heartbeat_sec`(10초)마다 갱신한다(탐지가 길어도 상태가 끊기지 않는다). 상태 `UP`/`DEGRADED`/`DOWN`, `message`는 마지막 실행 결과(`최근 실행: 이벤트 N건 처리, 위협 이벤트 M건 생성`). 이 행을 화면에 보여 주는 곳은 아직 없다. DB에서 본다(5.11).
 - **종료**: `SIGINT`/`SIGTERM` → 현재 배치를 마치고 `DOWN`(`탐지기 종료`)을 기록한다. 파일 권한은 `umask 077`.
 - **dev 수동 실행**: `services.detect.run_once(config)`는 같은 커서와 같은 잠금을 쓴다(5.7.4). 탐지기가 돌고 있으면 `skipped: true`로 바로 돌아온다.
+- **대시보드 집계(6장)**: 한 회차에서 탐지가 끝나면 `dashboard.aggregate_safe`가 끝난 시간을 `stat_event_hourly`·`stat_raw_hourly`에 집계한다. 탐지와 다른 연결·트랜잭션이고 실패해도 탐지는 계속한다(6.4).
 
 ### 5.4 탐지 규칙
 
@@ -2242,13 +2248,298 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 ---
 
+## 6장 통합 대시보드
+
+기능정의서 2차 No 153–186(영역 6). 로그인 직후 첫 화면이다. 수집 현황, 이벤트 수와 위험 등급 분포, 시간별 추이, 공격 유형·공격 IP 순위, 최근 위협과 경보를 한 화면에 모아 보여 준다. 위젯마다 원천 테이블이 다르고(6.3), 큰 테이블을 매번 훑지 않도록 **시간별 사전 집계**(6.4)를 쓴다. 집계는 탐지기 프로세스(`python -m detector`)가 맡고, 웹은 읽기만 한다. 4·5장이 만든 위협·경보를 읽으므로 두 장을 먼저 읽는 편이 쉽다.
+
+> 이 장은 `feature/dashboard` 브랜치의 커밋하지 않은 변경 상태를 읽고 썼다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
+> 개발 VM에서 확인한 것(2026-11-30): 재작업 뒤 탐지기를 재시작하자 회차마다 `대시보드 시간별 집계 2시간 완료`가 남았다. 전체 pytest는 694 passed, 2 skipped다(6.12). 화면을 눌러 보는 시험은 따로 하지 않았다.
+
+### 6.1 개요와 기능정의서 매핑
+
+코드에는 No 표기가 없어 위젯 단위로 묶어 적는다(No와의 정확한 대응은 추정).
+
+| 기능정의서 No(153–186) | 기능 | 구현 위치 |
+|---|---|---|
+| 요약 지표 | 수집 건수, 이벤트 수, 미확인 경보 수 | `GET /api/dashboard`의 `collect`, `events`, `alerts` |
+| 위험 등급 | 등급별 이벤트 분포 | `events.by_severity` |
+| 추이 | 기간별 이벤트 추이(5분·시간·일) | `trend`, `trend_daily` |
+| 공격 | 공격 유형 TOP, 공격 IP TOP | `attack_types`, `top_ips` |
+| 최근 항목 | 최근 위협 이벤트, 최근 경보 | `recent_threats`, `recent_alerts` |
+| 화면 설정 | 기간 선택, 위젯 표시, 자동 새로 고침 | `/api/dashboard/preferences`, `refresh_sec`, `user_preference` |
+
+명세 외 추가: 시간별 사전 집계와 백필(시각별 상태·재시도·늦은 이벤트 감지), 다시 집계 명령(`dashboard-rebuild`), 결과 캐시와 동시 계산 상한, 위젯 키 허용 목록, VIEWER 계정·경보 제목 가림.
+
+결정 사항(사용자 승인, 6.10): 위젯별 원천 구분(Q1), 시간별 사전 집계와 TB_23 변형(Q2), 30초 폴링(Q3), 화면 설정 저장(Q4), 라이브러리 없는 SVG·CSS 차트(Q5).
+
+### 6.2 구성 파일
+
+#### 백엔드 (`backend/`)
+
+| 파일 | 역할 |
+|---|---|
+| `services/dashboard.py` | 시간별 집계(`_aggregate`, `aggregate_pending`, `aggregate_safe`, `rebuild`, 늦은 이벤트 감지 `_mark_dirty`, 잠금 `_lock`), 집계·실시간 구분(`_split`, `_live_union`), 위젯 데이터(`get`, 캐시·동시 상한, `_compute`), 화면 설정(`preferences`, `save_preferences`) |
+| `routes/dashboard.py` | `/api/dashboard`, `/api/dashboard/preferences`, CLI `dashboard-rebuild` |
+| `detector/__main__.py` | 한 회차 = 탐지(`engine.run_all`) 뒤에 `dashboard.aggregate_safe`. 집계는 별도 연결·트랜잭션이고 실패해도 탐지는 계속 |
+| `database/11_dashboard.sql` | `user_preference`(TB_22), `stat_event_hourly`(TB_23), `stat_raw_hourly`, `stat_hour_state`, 인덱스 `ix_raw_log_received`·`ix_event_created`, 옛 커서 행(`dashboard_stat`, `dashboard_stat_from`) 삭제, 설정값 16개 (여러 번 실행해도 안전) |
+| `database/init_db.sh` | `ALL`에 `11` 추가 |
+| `run.py` | `dashboard` Blueprint와 CLI 등록 |
+| `tests/test_dashboard.py`, `test_dashboard2.py` | 영역 6 테스트 |
+
+#### 프론트 (`frontend/src/pages/`)
+
+| 파일 | 역할 |
+|---|---|
+| `DashboardPage.jsx` | 대시보드 화면. 6.8 |
+
+### 6.3 위젯과 데이터 원천 (Q1)
+
+한 숫자를 어디서 세느냐에 따라 뜻이 달라진다. 위젯마다 원천을 정했다.
+
+| 위젯 | 원천 | 기준 시각 | 제외·특이점 |
+|---|---|---|---|
+| 수집 건수(대상별) | `raw_log` (집계 `stat_raw_hourly`) | `received_at` | **삭제된 대상**(`deleted_at`)과 **내부 대상**(SIEM 자체 기록)은 뺀다. 수집 화면(2장)과 같다. 건수 0인 대상도 목록에 나온다 |
+| 이벤트 총수, 위험 등급 분포, 추이 | `normalized_event` (집계 `stat_event_hourly`) | `event_time` | 등급이 비어 있으면 `NONE`으로 세어 **총수에는 포함, 등급 분포에는 제외** |
+| 공격 유형 TOP | `normalized_event`의 유형별 건수 × `event_type.attack_type` | `event_time` | `attack_type`이 **NULL이면 제외**(04의 "공격 통계 제외" 정의). 유형 이름은 `attack_type` 값 그대로 |
+| 주요 공격 IP TOP | `threat_event` | `detected_at` | 출발지 IP가 있는 위협만. 이벤트가 아니라 **위협 수**로 센다 |
+| 최근 위협 이벤트 | `threat_event` | `detected_at` | 최근순 `dashboard.recent_limit`(10)건 |
+| 최근 경보 | `alert` | `created_at` | 최근순 `dashboard.recent_limit`(10)건 |
+| 미확인 경보 수(`alerts.new_count`) | `alert` | 없음 | `status = 'NEW'` **전부**. **기간과 무관**하다(오래된 미확인도 센다) |
+
+- 이벤트 위젯은 `event_time`, 위협·경보 위젯은 탐지·생성 시각을 쓰므로 같은 기간이어도 서로 다른 시각 축이다(예: 오래된 로그를 올리면 이벤트 추이는 과거 칸에, 위협은 지금 칸에 잡힌다).
+- 공격 IP TOP은 이벤트 수가 아니라 위협 수다. 한 IP의 이벤트 1만 건이 위협 1건이면 1이다. 이벤트를 세려면 3장 이벤트 검색을 쓴다.
+
+### 6.4 시간별 사전 집계 (Q2)
+
+큰 `normalized_event`·`raw_log`를 위젯 요청마다 24~168시간 범위로 훑으면 느리다. 그래서 **끝난 시간(정각~정각)**의 건수를 미리 세어 둔다.
+
+#### 테이블
+
+| 테이블 | 키 | 값 |
+|---|---|---|
+| `stat_event_hourly`(TB_23) | `bucket_hour`, `target_id`, `event_type_code`, `severity`(미부여 `NONE`) | `event_count` |
+| `stat_raw_hourly` | `bucket_hour`, `target_id` | `raw_log_count` |
+| `stat_hour_state` | `bucket_hour` | `aggregated_at`, `fail_count`, `last_error`, `next_try_at`, `dirty_seen_at` (시각별 집계 상태, 한 행) |
+
+**기능정의서 TB_23과 다른 점**: 표 정의에는 `raw_log_count` 열이 이벤트 집계와 같은 표에 있다. 하지만 원본 로그 수는 이벤트 유형·위험 등급과 무관한 값이다. 같은 표에 두면 유형 칸에 가짜 값을 넣어야 하고, 이벤트 행마다 같은 값이 중복된다. 그래서 **`stat_raw_hourly`로 따로** 두었다(정의서 대비 변형, 지금 코드의 결정). 집계 상태(`stat_hour_state`)도 명세에 없는 보조 표다.
+
+#### 시각별 상태 (`stat_hour_state`)
+
+처음에는 "어디까지 집계했나"를 `parse_cursor`의 연속 범위(`dashboard_stat`, `dashboard_stat_from`)로 기록했다. 한 시각이 실패하면 뒤의 모든 시각이 막히고, 다시 집계할 시각을 하나만 골라낼 수 없었다. 그래서 **시각마다 한 행**으로 바꿨다. 11은 옛 커서 행 두 개를 지운다(집계 행에는 상태가 없으므로 그 시각은 원본에서 세다가 백필로 다시 집계된다).
+
+| 칸 | 의미 |
+|---|---|
+| `aggregated_at` | 집계를 마친 시각. **NULL이면 아직이거나, 늦은 이벤트 때문에 다시 집계 대기** |
+| `fail_count`, `last_error`, `next_try_at` | 실패 횟수, 마지막 오류(300자), 다음 시도 시각 |
+| `dirty_seen_at` | 이 시각을 다시 집계하게 만든 늦은 이벤트 중 가장 늦은 `created_at` (같은 이벤트로 되풀이하지 않게) |
+
+**조회는 `aggregated_at`이 있는 시각만 집계 테이블에서 읽고, 나머지 시각은 원본에서 센다.** 한 시각 단위로 정해지므로 두 번 세거나 빠뜨리지 않는다.
+
+#### 누가 언제 집계하나
+
+- **탐지기가** 매 회차(10초) **탐지가 끝난 뒤**에 `aggregate_safe`를 부른다(탐지가 항상 먼저). 웹은 집계하지 않는다.
+- **집계 대상 시각**: 정각 + `dashboard.stat_lag_sec`(120초)이 지난 시각, 그리고 `dashboard.stat_backfill_hours`(168시간) 안에 있으면서 상태 행이 없거나(`aggregated_at`이 NULL이고 실패 한도 미만, 재시도 시각이 지남)인 시각.
+- **회차당 작업량 제한**: 최근 시각부터(**최신 시각 우선**) 최대 `dashboard.stat_hours_per_tick`(2)시각, 총 시간 예산 `dashboard.stat_tick_budget_ms`(3,000ms) 안에서만 한다. 남은 시각(백필)은 다음 회차에 이어서 한다. 한 회차가 탐지를 오래 막지 않게 한 것이다. 로그에는 회차마다 `대시보드 시간별 집계 2시간 완료`가 남는다.
+- **시각마다 커밋**하고, 한 시각은 **지우고 다시 넣어**(`DELETE` 뒤 `INSERT ... GROUP BY`) 여러 번 해도 같은 결과(멱등)다. 끝나면 상태 행에 `aggregated_at = now()`, 실패 칸 초기화.
+- **실패 처리**: 한 시각이 실패하면(쿼리 시간 상한 `dashboard.stat_timeout_ms` 5,000ms 포함) 그 시각만 롤백하고 `fail_count`를 올려 **`dashboard.stat_retry_sec`(60) × 2^(실패 횟수 − 1)초** 뒤 다시 시도한다(60, 120, 240초). **`dashboard.stat_max_failures`(3)번**째 실패에는 `ERROR` 로그(`더 시도하지 않고 원본에서 센다`)를 남기고 더 시도하지 않는다. 그 시각은 계속 **원본에서 센다.** 다른 시각을 막지 않는다. `dashboard-rebuild`로 그 시각을 다시 집계할 수 있다.
+- **탐지에 영향 없음**: 집계는 탐지와 다른 연결·트랜잭션이고 예외를 삼킨다(`대시보드 시간별 집계 실패(다음 회차에 다시)`).
+- **잠금**: 집계기와 `rebuild`는 **세션 advisory lock**(`dashboard.stat_lock_key` 5200618, 탐지의 `detect.advisory_lock_key`와 다른 번호)을 공유한다. 시각마다 커밋하므로 트랜잭션 잠금이 아니라 세션 잠금이다. 탐지기가 잠금을 못 잡으면(다른 탐지기, 진행 중인 rebuild) 이번 회차를 건너뛴다.
+- **11 적용 전**: `stat_hour_state`가 없으면 경고 없이 건너뛴다(탐지기를 먼저 올려도 안전).
+
+#### 늦게 들어온 이벤트 (자동 감지)
+
+집계가 끝난 과거 시각에 **나중에 저장된** 이벤트(옛 로그 업로드, 시계가 어긋난 송신, 늦은 파싱)는 그 시각의 저장된 숫자를 옛 값으로 만든다. 이전 설계는 이것을 수동 `dashboard-rebuild`로만 고쳤다. 지금은 **자동으로 감지해 다시 집계**한다.
+
+- 기준은 `normalized_event.created_at`(저장 시각)이다. 새 인덱스 `ix_event_created`로 최근 저장분만 본다.
+- **워터마크**: `parse_cursor`의 `dashboard_dirty`(마지막으로 본 시각). 매 회차 (워터마크 − `dashboard.stat_dirty_margin_sec`(600초)) 이후에 저장된 이벤트를 훑는다(여유는 커밋이 늦은 이벤트를 위한 겹침).
+- 이벤트의 **`event_time`이 속한 시각이 이미 집계돼 있고**, 그 이벤트가 집계 시점 직전보다 나중에 저장됐다면 그 시각의 `aggregated_at`을 NULL로 되돌려 다시 집계 대기로 만든다(`dirty_seen_at`에 그 이벤트의 `created_at`을 적어 같은 이벤트로 되풀이하지 않는다).
+- **`raw_log`는 보지 않는다.** 집계 기준 `received_at`이 곧 넣은 시각이라 "나중에 들어온 과거 행"이 생기지 않는다(`stat_lag_sec`가 커밋 지연을 덮는다).
+- **놓치는 경우**: 마진 창(10분)보다 더 오래 전에 저장된 행, 즉 탐지기가 오래 꺼져 있던 사이에 저장된 늦은 이벤트다. 그것은 `dashboard-rebuild`로 고친다.
+
+#### 조회가 집계와 실시간을 합치는 방법
+
+- **집계가 있는 시각**(`aggregated_at`): `stat_event_hourly`·`stat_raw_hourly`에서 시각 목록(`bucket_hour = ANY(...)`)으로 읽는다.
+- **나머지 시각**(현재 시각, 아직 안 된 시각, 실패한 시각, 백필 한도 밖): 연속된 시각을 구간 `[a, b)`로 묶어 **구간마다 단일 범위 조건**으로 원본을 센다. 구간이 여럿이면 `UNION ALL`로 합친다. 단일 범위라서 파티션 프루닝과 인덱스 범위 검색이 된다(`EXPLAIN`으로 확인).
+- 5분 단위(기간 1h)는 집계(시간 단위)를 못 쓰므로 **전부 실시간**이다. 집계가 아직 없으면 전부 실시간이다(느리지만 틀리지 않다).
+
+#### 다시 집계 (`dashboard-rebuild`)
+
+```
+(.venv) user@vm:~/바탕화면/capstone/backend$ flask --app run dashboard-rebuild --from 2026-11-01 --to 2026-11-30
+다시 집계 완료: 720시간
+```
+
+- 날짜는 KST이고 종료일을 포함한다. 시작이 종료보다 늦거나 형식이 틀리면 오류로 끝난다.
+- **범위는 최대 `dashboard.rebuild_max_days`(31)일**이다. 넘으면 `다시 집계 범위는 최대 31일입니다.`로 끝난다(한 번에 너무 오래 잠그지 않게).
+- 집계기와 **같은 잠금을 기다린다.** 탐지기가 집계 중이면 끝날 때까지 기다린 뒤 한다. 각 시각은 같은 `_aggregate`(멱등)로 다시 만들고 상태 행을 `aggregated_at`으로 채운다. 한 시각이라도 실패하면 거기서 멈추고 오류를 낸다.
+
+### 6.5 기간과 추이
+
+기간은 `1h`, `24h`, `7d`(기본 `24h`)다. 모든 칸은 **현재 시각 칸을 포함**한다.
+
+| 기간 | 추이 단위(`trend.unit`) | 칸 수 | 설명 |
+|---|---|---|---|
+| `1h` | `5m` | 12 | 현재 5분 칸에서 55분 전까지. 전부 실시간 |
+| `24h` | `1h` | 24 | 현재 정각에서 23시간 전까지(정각 단위, 정확히 24시간이 아니라 시간 칸 24개) |
+| `7d` | `1h` | 168 | 현재 정각에서 167시간 전까지. 추가로 `trend_daily`(일별) |
+
+- `trend.points[]`는 `{t, count}`이고 `t`는 **KST ISO 시각**이다.
+- **`trend_daily`**(`7d`만): 시간 칸을 **KST 날짜**별로 합친 `{t: "YYYY-MM-DDT00:00:00+09:00", count}`. 첫 날과 마지막 날은 일부 시간만 포함한다.
+- 이벤트 총수(`events.total`)는 모든 칸의 합이다.
+
+### 6.6 API 명세
+
+모든 경로는 `/api/dashboard` 아래이고 로그인이 필요하다(전 역할 공통). 오류는 `{"error": 문장}`.
+
+#### 6.6.1 GET /api/dashboard?period=1h|24h|7d
+
+위젯 데이터를 **한 번에** 돌려준다. 쿼리 시간 상한은 3장과 같은 `LOGS_QUERY_TIMEOUT_MS`(`limit_time`)다.
+
+- **오류**: 알 수 없는 `period`(문자열이 아닌 값 포함)는 400 `기간은 1h, 24h, 7d 중 하나입니다.`. **쿼리 시간 상한에 걸리면 503** `대시보드 조회 시간이 초과되었습니다. 잠시 후 다시 시도하세요.`. **동시 계산이 `dashboard.max_concurrent`(4, 프로세스당)를 넘으면 429** `대시보드 요청이 많습니다. 잠시 후 다시 시도하세요.`.
+- **결과 캐시**: 같은 (기간, 원문 열람 가능 여부) 결과를 `dashboard.cache_sec`(10초) 동안 프로세스 안에서 공유한다. 여러 사용자가 30초마다 부르는 요청이 같은 계산을 되풀이하지 않는다. 캐시가 맞으면 동시 상한 계산에 들어가지 않는다. 가림 여부(`show`)가 키에 있으므로 VIEWER용 결과와 분석가용 결과가 섞이지 않는다.
+- 최근 경보에는 **`rule_name`**이 모든 역할에 붙는다. VIEWER에게는 `title`이 `null`, `title_masked: true`다(6.7).
+- 공격 IP TOP의 동점은 **IP(`inet`) 순서**로 정렬한다(문자열 순서가 아니다).
+
+```json
+{
+  "period": "24h", "from": "...", "to": "...", "generated_at": "...", "refresh_sec": 30,
+  "collect": { "total": 1884, "by_target": [{ "target_id": 1, "name": "local-auth", "count": 1500 }] },
+  "events": { "total": 322, "by_severity": { "CRITICAL": 12, "HIGH": 0, "MEDIUM": 3, "LOW": 8, "INFO": 250 } },
+  "trend": { "unit": "1h", "points": [{ "t": "2026-11-30T09:00:00+09:00", "count": 41 }] },
+  "trend_daily": null,
+  "attack_types": [{ "attack_type": "무차별 대입", "name": "무차별 대입", "count": 12 }],
+  "top_ips": [{ "source_ip": "192.0.2.66", "count": 1 }],
+  "recent_threats": [{ "threat_id": 7, "threat_no": "EVT-20261130-0007", "detected_at": "...", "rule_name": "SSH 반복 인증 실패",
+                       "severity": "CRITICAL", "source_ip": "192.0.2.66", "user_account": null, "user_masked": true }],
+  "recent_alerts": [{ "alert_id": 7, "alert_no": "ALT-0007", "created_at": "...", "severity": "CRITICAL", "title": "...", "title_masked": false,
+                      "rule_name": "SSH 반복 인증 실패", "status": "NEW" }],
+  "alerts": { "new_count": 3 }
+}
+```
+
+- `refresh_sec`: 화면의 자동 새로 고침 주기. `dashboard.refresh_sec`(30)과 `dashboard.refresh_min_sec`(10) 중 **큰 값**이다(최소값 미만은 허용하지 않는다).
+- 위 값들은 모양을 보이려는 예시이고 실제 값이 아니다.
+
+#### 6.6.2 GET·PUT /api/dashboard/preferences
+
+내 화면 설정이다(사용자별, 모든 역할이 **자기 것만** 읽고 바꾼다).
+
+- GET 응답: `{"widgets": {키: true/false ...}, "period": "24h", "widget_keys": [...]}`. 저장된 행이 없으면 모든 위젯 표시, 기간 `24h`.
+- PUT 본문(부분 수정, 둘 다 선택): `{"widgets": {"top_ips": false}, "period": "7d"}`. 준 위젯 키만 덮어쓰고 나머지는 유지한다. 응답은 저장 뒤의 설정.
+- **위젯 키 허용 목록(8개)**: `collect`, `events`, `trend`, `severity_ratio`, `attack_types`, `top_ips`, `recent_threats`, `recent_alerts`.
+- 검증(400): `widgets`·`period` 밖의 키, 허용 목록 밖의 위젯 키(`알 수 없는 위젯입니다: ...`), 불리언이 아닌 값, 알 수 없는 기간. 본문이 JSON 객체가 아니면 `입력값을 확인하세요.`. 로그인하지 않으면 401.
+- 저장 형식은 `user_preference`(TB_22)의 `dashboard_period`(`1H`/`24H`/`7D`)와 `dashboard_widgets`(JSON)다. API는 소문자(`24h`)를 쓰고 서버가 바꾼다.
+
+#### 6.6.3 CLI
+
+`flask --app run dashboard-rebuild --from YYYY-MM-DD --to YYYY-MM-DD` (6.4).
+
+### 6.7 권한과 마스킹
+
+| 기능 | ADMIN | ANALYST | VIEWER |
+|---|---|---|---|
+| 대시보드 조회 | O | O | O (계정 가림) |
+| 내 화면 설정 조회·변경 | O | O | O |
+| 다시 집계(CLI) | 서버에서 직접 실행 | | |
+
+- **VIEWER에게는 대시보드 어디에도 계정 값을 주지 않는다.** 최근 위협의 `user_account`는 값이 있으면 `null`, `user_masked: true`다. 4장의 공용 판정(`summary.account_masked`)은 로그인 실패 계열만 숨기지만, 대시보드는 **그보다 엄격**해서 성공한 로그인 계정도 숨긴다(요약 화면이라 위협별로 판정하지 않고 단순하게 모두 숨김).
+- **최근 경보의 `title`도 VIEWER에게는 `null`**(`title_masked: true`)이고 대신 `rule_name`을 보여 준다. 5.8에서 "만들 때 계정을 넣지 않는다"고 했지만 **예전에 만들어진 경보 제목에는 계정이 들어 있을 수 있기** 때문이다(대시보드는 안전 쪽으로 가린다. 경보 목록 자체는 5장의 방식).
+- 출발지 IP, 규칙 이름, 위협·경보 번호는 보인다.
+- 화면 설정은 요청한 사용자 한 명의 행(`user_id`)만 읽고 쓴다. 남의 설정은 볼 수 없다.
+
+### 6.8 화면 (`DashboardPage.jsx`)
+
+- **상단**: 기간 전환(1시간·24시간·7일), 위젯 표시 설정 패널(위젯 8개 체크, 기본 기간 선택, 저장은 `PUT /dashboard/preferences`).
+- **요약 지표 카드**: 수집 건수, 이벤트 총수, 미확인 경보(경보 관리 링크), 위험 등급 요약.
+- **위젯**: 이벤트 추이(막대, 7일이면 시간별/일별 전환), 위험 등급 분포(가로 막대), 공격 유형 TOP 5, 주요 공격 IP TOP 5, 수집 대상별 로그 건수, 최근 위협 이벤트(행의 규칙 이름이 `#analysis?threat=<id>` 링크), 실시간 경보(`#alerts` 링크).
+- **차트는 SVG와 CSS다**(Q5). 차트 라이브러리를 쓰지 않는다. 막대의 툴팁은 SVG `<title>`이고 화면 낭독기용 수치 표를 따로 둔다(차트는 `aria-hidden`).
+- **자동 새로 고침**(Q3): 서버가 준 `refresh_sec`(기본 30초)마다 다시 불러온다. **탭이 숨겨져 있으면(`document.hidden`) 쉰다.** 다시 보이면 바로 한 번 부른다. 자동 호출은 `X-Background: 1` 헤더(`api(path, { background })`, 29단계)를 붙여 **세션 만료 시각을 밀지 않는다.** 자리를 비워도 자동 호출 때문에 세션이 영원히 유지되지 않는다.
+- 처음에는 저장된 기본 기간을 받은 뒤에 대시보드를 부른다. 위젯 표시는 화면 설정을 따른다.
+
+### 6.9 테이블과 기록 규칙
+
+#### user_preference (TB_22)
+
+| 컬럼 | 의미 |
+|---|---|
+| `user_id` | PK, `admin_user` 참조(사용자당 1행, 없으면 기본값) |
+| `theme` | `LIGHT`/`DARK` (대시보드는 쓰지 않음) |
+| `dashboard_period` | `1H`/`24H`/`7D` (CHECK) |
+| `dashboard_widgets` | 위젯별 표시 여부 JSON. 키 허용 목록은 서버가 검증 |
+| `list_columns` | 목록 표시 항목(영역 3 등에서 쓸 예정, 지금은 쓰지 않음) |
+| `updated_at` | 수정 시각 |
+
+- `INSERT ... ON CONFLICT (user_id) DO UPDATE`로 저장한다. `dashboard_widgets`는 기존 JSON에 받은 키를 **합친다**(`||`). 준 키만 바뀐다.
+
+#### 그 밖
+
+- `stat_event_hourly`, `stat_raw_hourly`는 집계 전용이다. 사람이 직접 고치지 않는다. 틀어졌으면 `dashboard-rebuild`로 다시 만든다.
+- `stat_hour_state`: 시각별 집계 상태(6.4). 사람이 직접 고치지 않는다.
+- `parse_cursor`의 `dashboard_dirty`(늦은 이벤트를 찾은 `created_at` 워터마크, epoch 초를 `last_id`에). 파서·탐지기의 커서와 같은 테이블을 이름만 달리해 쓴다. 옛 `dashboard_stat`·`dashboard_stat_from` 행은 11이 지운다.
+- `ix_raw_log_received`(`raw_log (received_at)`): 집계 안 된 시각의 전체 수집 건수를 실시간으로 셀 때 쓴다. 기존 인덱스는 대상별이라 전체 범위에 못 쓴다.
+- `ix_event_created`(`normalized_event (created_at)`): 늦게 저장된 이벤트를 `created_at` 범위로 찾을 때 쓴다(파티션 부모에 만들면 모든 파티션에 생긴다).
+
+### 6.10 설계 근거
+
+| 결정 | 이유 |
+|---|---|
+| **Q1 위젯별 원천** | "건수"의 뜻이 위젯마다 다르다. 이벤트 수는 `normalized_event`, 공격 IP·최근 위협은 사람이 볼 단위인 `threat_event`, 수집 건수는 원본 `raw_log`(삭제·내부 대상 제외), 경보는 `alert`. 미확인 경보 수는 기간과 무관하게 전부 센다(오래된 미확인을 놓치지 않으려고) |
+| **Q2 시간별 사전 집계** | 매 요청마다 큰 테이블을 훑지 않으려는 것이다. 정각 단위로 끝난 시각만 집계하고(`stat_lag_sec`로 늦은 커밋 포함), 집계가 없는 시각은 실시간으로 세어 합친다. 시각 단위로 지우고 다시 넣어 멱등이다. `raw_log_count`는 유형·등급과 무관해 별도 표로 뺐다(정의서 TB_23 대비 변형) |
+| **시각별 상태(`stat_hour_state`)** | 연속 범위 커서는 한 시각이 실패하면 뒤가 모두 막히고 시각 하나만 다시 하기 어려웠다. 시각마다 한 행으로 두면 실패를 그 시각에만 가두고(재시도·한도), 늦은 이벤트 시각만 골라 되돌릴 수 있다 |
+| **회차당 작업 상한, 최신 시각 우선** | 백필이 탐지기 회차를 오래 잡으면 탐지가 늦어진다. 회차당 2시각·3초 예산으로 자르고 최근 시각부터 채워 화면에 가까운 쪽이 먼저 빨라진다. 탐지는 항상 집계보다 먼저다 |
+| **실패 백오프와 한도** | 같은 시각이 계속 실패하면 DB를 두드리지 않도록 60초부터 2배씩 늘리고, 3번이면 포기하고 원본에서 센다(다른 시각은 계속) |
+| **`created_at` 워터마크로 늦은 이벤트 감지** | 수동 `dashboard-rebuild`만 있으면 옛 로그 업로드 뒤 추이가 틀린 채로 있었다. 저장 시각을 기준으로 이미 집계된 시각을 되돌려 자동으로 고친다. `raw_log`는 집계 기준이 넣은 시각이라 따로 감지하지 않는다 |
+| **세션 advisory lock 공유** | 집계기와 `rebuild`가 같은 시각을 동시에 지우고 넣으면 숫자가 틀어진다. 같은 키의 세션 잠금으로 직렬화한다(시각마다 커밋하므로 세션 잠금) |
+| **결과 캐시, 동시 계산 상한** | 사용자 수만큼 같은 계산을 되풀이하지 않는다(10초). 한꺼번에 몰리면 상한을 넘는 요청은 429로 돌려 DB를 지킨다(프로세스당) |
+| **탐지기가 집계** | 새 프로세스를 늘리지 않으려고 이미 도는 탐지기의 회차에 붙였다. 웹은 읽기만 하므로 웹이 느려지지 않고, 집계 실패가 탐지를 막지 않도록 연결·트랜잭션을 나눴다 |
+| **Q3 30초 폴링, 숨김 탭은 쉼, 세션 비연장** | 실시간 연결(웹소켓) 없이 단순하게. 보이지 않는 탭은 서버를 괴롭히지 않는다. 자동 호출이 세션을 연장하면 자리를 비워도 세션이 안 끝나므로 `X-Background`로 연장하지 않는다 |
+| **Q4 화면 설정 저장** | 사용자마다 보고 싶은 위젯이 다르다. 허용 목록(8개)으로만 받아 임의 키가 저장되지 않게 한다. 기간은 `1H`/`24H`/`7D`로 저장 |
+| **Q5 SVG·CSS 차트** | 라이브러리 의존성과 번들 크기를 늘리지 않는다. 단순한 막대·비율이면 충분하다 |
+| VIEWER에게 계정 없음 | 대시보드 한 화면에서 위협별로 판정하기보다 모두 숨기는 편이 단순하고 안전하다 |
+| 쿼리 시간 상한 | 대시보드 한 번에 쿼리가 여러 개라 `limit_time`으로 전체 상한을 건다(넘으면 503). 집계 쿼리는 별도 `stat_timeout_ms` |
+
+#### 보안·안정성 점검 대응 요약
+
+| 항목 | 문제 | 대응 |
+|---|---|---|
+| 집계가 탐지를 막음 | 집계 쿼리가 느리거나 실패하면 탐지 회차가 영향을 받음, 한 시각의 연속 실패가 뒤를 막음 | `aggregate_safe`: 별도 연결·트랜잭션, 쿼리 시간 상한 5초, 예외를 삼킴, 회차당 2시각·3초, 시각별 실패·백오프·3번 포기 |
+| 중복·누락 집계 | 두 탐지기·rebuild가 같은 시각을 동시에 집계, 같은 시각을 두 번 셈 | 세션 advisory lock 공유, 시각 단위 삭제 후 삽입(멱등), 시각 단위로 집계/실시간을 나눔 |
+| 늦은 이벤트로 틀린 숫자 | 집계 뒤 저장된 과거 이벤트가 반영 안 됨 | `created_at` 워터마크로 감지해 그 시각만 다시 집계 |
+| 요청 폭주 | 사용자 여럿이 대시보드를 동시에 요청해 DB 부하 | 10초 캐시, 동시 계산 4개 상한(429), 쿼리 취소는 503 |
+| 옛 경보 제목의 계정 | VIEWER가 최근 경보 제목에서 계정을 봄 | 제목 `null`(`title_masked`), 규칙 이름 제공 |
+| 잘못된 `period` | 문자열이 아닌 값이 500을 냄 | 문자열·허용 목록 검사로 400 |
+| 계정 노출 | VIEWER가 대시보드의 최근 위협에서 계정을 봄 | 모든 계정 값을 `null`(`user_masked`) |
+| 화면 설정 주입 | 임의 키·타입이 JSON에 저장됨 | 위젯 키 허용 목록, 값은 불리언만, 기간은 3가지만 |
+| 세션 연장 | 30초 폴링이 세션을 영원히 유지 | `X-Background`로 만료 시각을 밀지 않음 |
+| 무거운 조회 | 큰 기간 조회가 DB를 오래 점유 | `limit_time`(`LOGS_QUERY_TIMEOUT_MS`), 집계 사용 |
+
+### 6.11 운영
+
+- **DB 적용**: `./init_db.sh siren_db 11 99`. 11은 01, 02, 04, 06, 08(`parse_cursor`) 다음, 99 앞에서 실행한다. 여러 번 실행해도 안전하다. 새 테이블이 생겼으므로 **99(권한)를 다시 실행**한다. `--test` 포함 전체 목록은 `01 02 04 05 06 07 08 09 10 11 99`다.
+- **탐지기를 새 코드로 재시작**한다. 재시작하면 집계가 시작된다. 회차당 최대 2시각씩 최근 시각부터 168시간 전까지 채우므로(10초마다) **전부 채우는 데 시간이 걸리고**, 로그에 회차마다 `대시보드 시간별 집계 2시간 완료`가 남는다. 채워지기 전의 시각은 대시보드가 원본에서 실시간으로 센다(느리지만 틀리지는 않다).
+- **상태 확인**: `SELECT bucket_hour, aggregated_at, fail_count, last_error, next_try_at FROM stat_hour_state ORDER BY bucket_hour DESC LIMIT 12;` 실패가 쌓인 시각은 `fail_count`가 3이고 `last_error`가 있다(로그에 `ERROR`).
+- **웹을 재시작**하면 `/api/dashboard` 라우트와 CLI가 생긴다.
+- 탐지기를 오래 꺼 두면 켠 뒤 백필 한도(168시간) 안에서 회차마다 따라잡고, 그보다 오래된 시각은 집계 없이 원본에서 센다(6.4).
+- 늦게 저장된 과거 이벤트는 자동으로 감지해 그 시각을 다시 집계한다. 탐지기가 오래 꺼져 있던 사이에 저장된 것(마진 창 밖)이나 실패로 포기한 시각은 `dashboard-rebuild`(최대 31일)로 고친다.
+- 대시보드가 `429`면 동시 계산이 상한을 넘은 것이다. 잠시 뒤 다시 하거나 `dashboard.max_concurrent`를 조정한다. 전체 응답은 10초 캐시된다.
+
+### 6.12 검증 결과 (개발 VM, 2026-11-30)
+
+- 첫 구현의 `tests/test_dashboard.py`는 **11 passed**(전달받은 결과). 항목: 집계와 실시간 경계에서 합계가 같음, 집계의 멱등과 백필, 집계 실패가 탐지를 멈추지 않음, 기간 검증과 비로그인, 기간별 칸 수(1h 12칸·24h 24칸·7d 168칸), VIEWER에게 계정 없음, 내부 대상 제외, 시간 상한 적용, 화면 설정(허용 목록·부분 수정·사용자 격리).
+- 첫 구현에서 탐지기 재시작 로그: `대시보드 시간별 집계 168시간 완료`(집계를 회차당 제한하기 전의 동작).
+- **재작업 뒤**(시각별 상태, 회차 제한, 늦은 이벤트 감지, 캐시·동시 상한): 13:10에 탐지기를 재시작하자 회차마다 `대시보드 시간별 집계 2시간 완료`가 남았다.
+- 전체 pytest 결과(`test_dashboard.py`, `test_dashboard2.py` 포함): **694 passed, 2 skipped** (2026-11-30, 실패 0). 대시보드 테스트 59개는 두 번 연속 실행해도 모두 통과했다(순서·시각 독립)
+- 보안 점검은 진행 중이라 나오면 이 절을 보강한다.
+
+---
+
 ## 부록 A 설정값 목록
 
 원칙은 0.3. "반영"은 값을 바꾼 뒤 적용되는 시점이다(캐시 = `SETTINGS_CACHE_SEC`, 기본 60초, 프로세스마다 따로).
 
 ### A.1 system_setting (DB, 화면에서 변경)
 
-시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`, `10_analysis.sql`.
+시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`, `10_analysis.sql`, `11_dashboard.sql`.
 
 | 영역 | 키 | 기본값 | 쓰임 | 반영 |
 |---|---|---|---|---|
@@ -2278,6 +2569,22 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 파싱 | `parse.repeat_expand_max` | 10 | `message repeated N times`를 펼칠 최대 이벤트 수(넘으면 `extra.repeat_truncated`) | 캐시 후 |
 | 파싱 | `parse.self_target_name` | `"SIEM 자체 기록"` | 자체 이벤트용 내부 수집 대상 이름(없으면 파서가 만듦, 화면에서 숨김) | 캐시 후 |
 | 파싱 | `parse.self_watch_lag_sec` | 5 | DB 감시: `created_at`이 이 초 지난 행만 읽음(커밋 순서와 ID 순서 차이로 인한 누락 방지) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.refresh_sec` | 30 | 대시보드 자동 새로 고침 주기(초). `refresh_min_sec`보다 작으면 최소값 사용 | 화면 새로 고침 후 |
+| 대시보드(영역 6) | `dashboard.refresh_min_sec` | 10 | 자동 새로 고침 최소 주기(초) | 화면 새로 고침 후 |
+| 대시보드(영역 6) | `dashboard.stat_backfill_hours` | 168 | 시간별 집계가 밀렸을 때 거슬러 올라가 채우는 최대 시간(시간). 그보다 오래된 시각은 집계 없이 원본에서 셈 | 캐시 후(탐지기 회차마다) |
+| 대시보드(영역 6) | `dashboard.stat_lag_sec` | 120 | 정각이 지나고 이 초가 지난 뒤 직전 시각을 집계(늦게 커밋되는 이벤트 포함) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_timeout_ms` | 5000 | 시간별 집계 쿼리 1건 시간 상한(ms). 넘으면 이번 회차를 건너뛰고 다음에 다시 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_hours_per_tick` | 2 | 탐지기 1회차에 집계하는 최대 시각 수(최신 시각 우선, 백필은 다음 회차에 이어서) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_tick_budget_ms` | 3000 | 탐지기 1회차의 집계 시간 예산(ms). 넘으면 남은 시각은 다음 회차에 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_max_failures` | 3 | 한 시각 집계가 이 횟수만큼 실패하면 더 시도하지 않고 원본에서 셈(ERROR 로그, rebuild로 다시) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_retry_sec` | 60 | 집계 실패 뒤 다시 시도까지 기본 대기(초). 실패할 때마다 2배(`× 2^(실패 횟수 − 1)`) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_dirty_margin_sec` | 600 | 늦게 저장된 이벤트를 찾을 때 워터마크 앞으로 겹쳐 보는 시간(초). 커밋 지연 대비 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.stat_lock_key` | 5200618 | 집계·다시 집계 중복 실행 방지용 advisory lock 키(정수, `detect.advisory_lock_key`와 다르게) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.rebuild_max_days` | 31 | `dashboard-rebuild` 한 번의 최대 범위(일) | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.cache_sec` | 10 | 대시보드 결과 캐시 시간(초). (기간, 계정 가림 여부)별로 프로세스 안에서 공유 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.max_concurrent` | 4 | 대시보드 동시 계산 최대 수(프로세스당). 넘으면 429 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.recent_limit` | 10 | 최근 위협·최근 경보 표시 건수 | 캐시 후 |
+| 대시보드(영역 6) | `dashboard.top_limit` | 5 | 공격 유형·공격 IP 상위 건수 | 캐시 후 |
 | 보관(영역 8) | `log.retention_days` | 90 | 원본 로그 보관 기간(일) | (영역 8) |
 | 보관(영역 8) | `log.purge_time` | `"03:00"` | 보관 기간 경과 로그 삭제 시각 | (영역 8) |
 | 분석(영역 4) | `analysis.override_reason_max` | 500 | 위험 등급 재정의 요청 사유 최대 길이(글자). 컬럼 길이(500) 이하여야 함 | 캐시 후 |
@@ -2399,6 +2706,14 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 경보 | PATCH | `/alerts/<id>/status`, `/alerts/<id>/false-positive` | ADMIN·ANALYST | 5.7.3 |
 | 개발 | POST | `/dev/simulate/<시나리오>`, `/dev/detect` (`APP_PROFILE=dev`일 때만) | ADMIN | 5.7.4 |
 
+통합 대시보드 API(영역 6)는 6장이 다룬다.
+
+| 영역 | 메서드 | 경로 | 권한 | 장 |
+|---|---|---|---|---|
+| 대시보드 | GET | `/dashboard?period=1h\|24h\|7d` | 로그인(VIEWER는 계정·경보 제목 없음). 429(동시 상한), 503(시간 초과) | 6.6.1, 6.7 |
+| 대시보드 | GET, PUT | `/dashboard/preferences` | 로그인(자기 설정만) | 6.6.2 |
+| 대시보드 | CLI | `flask --app run dashboard-rebuild --from YYYY-MM-DD --to YYYY-MM-DD` | 서버에서 직접 실행 | 6.4, 6.6.3 |
+
 ---
 
 ## 부록 C 알려진 한계
@@ -2491,3 +2806,21 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 11. **요약의 VIEWER판이 없는 행(직접 넣은 요약 등)은 VIEWER에게 `null`이다**(fail-closed). 출발지 IP가 없는 위협의 계정 기준 맥락(2줄)은 VIEWER에게 안내 문구로 바뀐다. 계정을 숨길지는 `summary.account_masked` 한 곳의 판정이다. 연결된 이벤트 중 하나라도 로그인 실패 계열이면 숨기므로 숨김이 넓은 편이다(안전 쪽).
 12. **재정의 요청·취소의 반복에는 횟수 제한(rate limit)이 없다.** 한 사용자가 요청과 취소를 계속 반복해 `severity_override`·`admin_audit_log` 행을 늘릴 수 있다. 승인에는 다른 ADMIN이 필요해 경보가 쏟아지지는 않는다. 필요하면 사용자당 요청 횟수 제한을 둔다.
 13. **테스트**: `tests/test_analysis.py`(16), `test_analysis_security.py`(9), `test_analysis2.py`(26). 전체 pytest는 626 passed, 2 skipped(전달받은 결과이고 이 문서를 쓰면서 직접 돌리지는 않았다). 동시성 시험은 이중 승인과 승인 대 취소가 정확히 200 하나, 409 하나임을 확인한다. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11). 화면(`AnalysisPage.jsx`)의 동작은 눌러 보며 확인하지 않았다.
+
+### C.6 통합 대시보드 (6장)
+
+1. **늦게 저장된 과거 이벤트는 대부분 자동으로 반영되지만, 마진 창보다 오래된 것은 놓친다.** 워터마크(`dashboard_dirty`) − `dashboard.stat_dirty_margin_sec`(600초) 이후에 저장된 이벤트만 본다. 탐지기가 오래 꺼져 있던 사이에 저장된 늦은 이벤트, 이전 설계 시절의 옛 집계는 `dashboard-rebuild`(한 번에 최대 31일)로 고친다. `raw_log`는 감지 대상이 아니다(집계 기준이 넣은 시각이라 늦은 행이 생기지 않는다고 보는 것이다).
+2. **집계는 탐지기가 돌 때만 진행되고, 회차당 최대 2시각이라 백필이 느리다.** 처음 시작하면 168시간을 다 채우는 데 몇 분이 걸린다(10초 회차 × 2시각). 그동안 안 채워진 시각은 대시보드가 원본에서 실시간으로 센다(느리지만 틀리지 않다). 168시간보다 오래된 시각은 집계하지 않는다.
+3. **한 시각이 3번 실패하면 더 시도하지 않는다.** 그 시각은 계속 원본에서 센다(ERROR 로그). 원인을 고친 뒤 `dashboard-rebuild`로 다시 집계해야 한다. `stat_hour_state.last_error`에 마지막 오류가 남는다.
+4. **조회 쿼리가 무거울 수 있다.** 집계 밖 구간(현재 시각, 안 채워진 시각, 실패한 시각, 1시간 기간 전체)은 원본에서 센다. 쿼리 시간 상한(`LOGS_QUERY_TIMEOUT_MS`)에 걸리면 **503**이다. 결과는 10초(`dashboard.cache_sec`) 캐시되므로 숫자가 최대 그만큼 늦다.
+5. **동시 계산 상한(`dashboard.max_concurrent` 4)과 캐시는 프로세스마다 따로다.** 웹을 여러 프로세스로 띄우면 상한도 프로세스별로 적용되고 캐시도 공유되지 않는다. 상한을 넘으면 429이다(캐시가 맞으면 상한에 걸리지 않는다).
+6. **`1h` 기간은 5분 단위라 집계를 쓰지 못하고 항상 원본에서 센다.** 이벤트가 매우 많으면 이 기간이 가장 무겁다.
+7. **칸은 시간·5분 정각 단위다.** `24h`는 정확히 24시간이 아니라 **현재 정각에서 23시간 전까지의 시간 칸 24개**(현재 시간은 진행 중)다. `7d`의 일별 값도 첫 날과 마지막 날은 일부 시간만 포함한다.
+8. **위협·경보 위젯과 이벤트 위젯은 시각 축이 다르다.** 이벤트는 `event_time`, 위협·경보는 탐지·생성 시각이라 오래된 로그를 업로드하면 이벤트는 과거 칸에, 위협은 현재 칸에 잡힌다. 주요 공격 IP TOP은 이벤트 수가 아니라 위협 수다(동점은 IP 순서).
+9. **미확인 경보 수는 기간과 무관하게 모든 `NEW`를 센다.** 선택한 기간 안의 경보 수와 다를 수 있다.
+10. **공격 유형은 `event_type.attack_type` 매핑이 있는 유형만 센다.** 매핑이 NULL이거나 새 이벤트 유형에 값을 안 넣으면 그 이벤트는 공격 유형에서 빠진다(이벤트 총수에는 들어간다).
+11. **VIEWER는 대시보드에서 계정을 전혀 볼 수 없고 최근 경보의 제목도 `null`이다**(대신 규칙 이름). 성공한 로그인의 계정도 숨긴다(4장의 판정보다 엄격).
+12. **`user_preference.theme`, `list_columns`는 쓰지 않는다.** 표에만 있고 대시보드는 `dashboard_period`, `dashboard_widgets`만 쓴다(영역 3·8에서 쓸 예정).
+13. **화면의 자동 새로 고침은 탭이 보일 때만 동작한다.** 세션을 연장하지 않으므로 오래 방치하면 세션이 만료된다.
+14. **차트는 SVG·CSS라 확대·인쇄 기능이 단순하다.** 화면(`DashboardPage.jsx`)의 동작은 눌러 보며 확인하지 않았다.
+15. **테스트**: `tests/test_dashboard.py`, `test_dashboard2.py`. 첫 구현의 11 passed는 재작업 전 결과이고, 재작업 뒤 전체 결과는 694 passed, 2 skipped다(6.12). pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11).

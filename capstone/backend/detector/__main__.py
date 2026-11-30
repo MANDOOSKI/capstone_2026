@@ -6,6 +6,7 @@
 - 처리 위치는 DB(parse_cursor 'detector'), 여러 프로세스는 advisory lock 으로 한 곳만 실행 (services.detect 참고)
 - heartbeat: service_status DETECTOR 행, detect.heartbeat_sec 주기 (탐지가 길게 걸려도 상태가 끊기지 않게 별도 스레드)
 - SIGINT/SIGTERM: 진행 중 배치를 마치고 종료, DOWN 기록
+- 영역 6: 탐지 뒤 대시보드 시간별 집계(services.dashboard.aggregate_safe). 자기 연결 · 시간 상한, 실패해도 탐지는 계속
 """
 import logging
 import os
@@ -15,7 +16,7 @@ import threading
 
 from config import Config
 from database.db import connect
-from services import detect, settings
+from services import dashboard, detect, settings
 from services.common import config_value
 
 log = logging.getLogger('detector')
@@ -49,6 +50,21 @@ def heartbeat_loop(config, status, stop):
             return
 
 
+def tick(engine, config, status, stop):
+    """한 회차: 탐지 → 대시보드 시간별 집계. 집계는 탐지와 다른 연결 · 트랜잭션이고 예외를 내지 않는다."""
+    try:
+        r = engine.run_all()
+        if r.get('skipped') and not r['processed']:
+            status.set('UP', '다른 탐지기 프로세스가 실행 중이라 이번 회차를 건너뜀')
+        else:
+            status.set('UP', f"최근 실행: 이벤트 {r['processed']}건 처리, 위협 이벤트 {r['created']}건 생성")
+    except Exception as e:  # noqa: BLE001 — DB 연결 실패 등: 커서는 그대로라 다음 회차에 다시
+        log.exception('탐지 엔진 실행 실패')
+        status.set('DEGRADED', f'탐지 실패: {e}')
+        detect.heartbeat(config, 'DEGRADED', f'탐지 실패: {e}')
+    dashboard.aggregate_safe(config, stop)
+
+
 def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
@@ -66,16 +82,7 @@ def main():
     threading.Thread(target=heartbeat_loop, args=(config, status, stop), name='heartbeat', daemon=True).start()
     log.info('탐지기 시작')
     while not stop.is_set():
-        try:
-            r = engine.run_all()
-            if r.get('skipped') and not r['processed']:
-                status.set('UP', '다른 탐지기 프로세스가 실행 중이라 이번 회차를 건너뜀')
-            else:
-                status.set('UP', f"최근 실행: 이벤트 {r['processed']}건 처리, 위협 이벤트 {r['created']}건 생성")
-        except Exception as e:  # noqa: BLE001 — DB 연결 실패 등: 커서는 그대로라 다음 회차에 다시
-            log.exception('탐지 엔진 실행 실패')
-            status.set('DEGRADED', f'탐지 실패: {e}')
-            detect.heartbeat(config, 'DEGRADED', f'탐지 실패: {e}')
+        tick(engine, config, status, stop)
         stop.wait(config_value('DETECTION_INTERVAL_SEC'))
     detect.heartbeat(config, 'DOWN', '탐지기 종료')
     log.info('탐지기 종료')
