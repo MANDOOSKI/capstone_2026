@@ -74,8 +74,10 @@ def events_for(source, row):
     if row['action'] == 'LOCK':
         return []
     target = row['target_table'] if row['target_id'] is None else f"{row['target_table']}:{row['target_id']}"
-    return [('admin_action', base | {'role': row['role'], 'action': row['action'], 'menu': row['menu'],
-                                     'target': target, 'summary': row['summary']})]
+    # 영역 8 Q6: 보관 기간 단축 예약은 따로 이벤트 유형(위협 · 경보 규칙 대상)으로
+    event = 'retention_reduce' if row['action'] == 'RETENTION_REDUCE' else 'admin_action'
+    return [(event, base | {'role': row['role'], 'action': row['action'], 'menu': row['menu'],
+                            'target': target, 'summary': row['summary']})]
 
 
 class SelfWatch:

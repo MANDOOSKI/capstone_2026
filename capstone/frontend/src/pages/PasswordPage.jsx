@@ -60,7 +60,7 @@ export default function PasswordPage({ me, policy }) {
         {!rules && <p id="pw-rules" className="muted small" style={{ margin: 0 }}>비밀번호 규칙을 불러오는 중…</p>}
         {rules && <ul id="pw-rules" className="small" style={{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {rules.map(([label, ok]) => (
-            <li key={label} style={{ color: ok ? '#7FD69B' : '#9AA4B2' }}>
+            <li key={label} style={{ color: ok ? '#7FD69B' : 'var(--muted)' }}>
               <span aria-hidden="true">{ok ? '✓' : '·'}</span> {label}
               <span className="sr-only">
                 {ok ? ' (충족)' : ' (미충족)'}

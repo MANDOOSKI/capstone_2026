@@ -214,7 +214,7 @@ def test_daily_sum_matches_hourly_across_kst_midnight(statc, db, app, mk_user, o
     mk_ev(db, t, m + HOUR - US, 'LOW')
     drop_cursors(db)
     live = snap(an, '7d')
-    assert aggregate(app) >= 160
+    assert aggregate(app) >= 72                                # 집계는 가장 오래된 원본 시각(이 시험의 3일 전 이벤트)부터
     agg = snap(an, '7d')
     if before['from'] != agg['from']:
         pytest.skip('정각 경계를 넘음')

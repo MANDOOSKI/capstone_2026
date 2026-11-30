@@ -35,7 +35,7 @@ const MASKED = '원문은 분석가 이상만 볼 수 있습니다'
 const Preview = ({ r }) => (r.masked ? <span className="muted">(원문 숨김)</span>
   : <>{r.message}{r.truncated && <span className="muted">…</span>}</>)
 
-export default function LogsPage({ me, policy }) {
+export default function LogsPage({ me, policy, prefs }) {
   const [tab, setTab] = useState('raw')
   const [picker, setPicker] = useState({ key: 'today', from: kstDate(), to: kstDate() })
   const [range, setRange] = useState(() => resolve(picker))
@@ -96,7 +96,7 @@ export default function LogsPage({ me, policy }) {
       </div>
 
       {tab === 'raw' && <RawTab {...common} canSeeRaw={canSeeRaw} />}
-      {tab === 'events' && <EventsTab {...common} canSeeRaw={canSeeRaw} />}
+      {tab === 'events' && <EventsTab columns={prefs?.list_columns ?? {}} {...common} canSeeRaw={canSeeRaw} />}
       {tab === 'failures' && <FailuresTab {...common} canWrite={me != null && me.role !== 'VIEWER'} />}
       {tab === 'results' && <ResultsTab {...common} policy={policy} />}
     </>
@@ -236,7 +236,8 @@ function RawDetail({ item }) {
 
 // ───────────── 정규화 이벤트 ─────────────
 
-function EventsTab({ range, targets, onMaxDays, canSeeRaw }) {
+function EventsTab({ range, targets, onMaxDays, canSeeRaw, columns }) {
+  const show = (k) => columns[k] !== false   // 시스템 설정 > 목록 표시 항목
   const [eventTypes, setEventTypes] = useState([])
   const [applied, setApplied] = useState({})
   const { list, page, setPage, error } = useList('/logs/events', range, applied, onMaxDays)
@@ -256,14 +257,18 @@ function EventsTab({ range, targets, onMaxDays, canSeeRaw }) {
         <Capped list={list} />
         <div className="scroll">
           <table>
-            <thead><tr><th>발생 시각</th><th>수집 대상</th><th>이벤트 유형</th><th>출발지 IP</th><th>사용자</th><th>위험 등급</th><th><span className="sr-only">경고</span></th></tr></thead>
+            <thead><tr><th>발생 시각</th>{show('target_name') && <th>수집 대상</th>}{show('event_type') && <th>이벤트 유형</th>}{show('source_ip') && <th>출발지 IP</th>}{show('user_account') && <th>사용자</th>}{show('severity') && <th>위험 등급</th>}<th><span className="sr-only">경고</span></th></tr></thead>
             <tbody>
               {list.content.map((e) => (
                 <tr key={`${e.event_id}-${e.event_time}`} className={sel?.event_id === e.event_id ? 'sel' : undefined}
                     onClick={() => setSel(e)} style={{ cursor: 'pointer' }}>
-                  <td className="mono">{formatTime(e.event_time)}</td><td>{e.target_name}</td>
-                  <td><button className="sw" onClick={() => setSel(e)}>{e.event_type_name}</button></td>
-                  <td className="mono">{e.source_ip ?? '-'}</td><td>{e.user_masked ? <span className="muted">(숨김)</span> : (e.user_account ?? '-')}</td><td><Severity value={e.severity} /></td>
+                  <td className="mono">{show('event_type') ? formatTime(e.event_time)
+                    : <button className="sw" onClick={() => setSel(e)}>{formatTime(e.event_time)}</button>}</td>
+                  {show('target_name') && <td>{e.target_name}</td>}
+                  {show('event_type') && <td><button className="sw" onClick={() => setSel(e)}>{e.event_type_name}</button></td>}
+                  {show('source_ip') && <td className="mono">{e.source_ip ?? '-'}</td>}
+                  {show('user_account') && <td>{e.user_masked ? <span className="muted">(숨김)</span> : (e.user_account ?? '-')}</td>}
+                  {show('severity') && <td><Severity value={e.severity} /></td>}
                   <td>{e.extra?.time_skew_sec != null && <span className="b high">시계 차이</span>}</td>
                 </tr>
               ))}

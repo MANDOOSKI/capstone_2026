@@ -114,6 +114,16 @@ def related_logs(conn, threat_id, limit):
         """, (threat_id, limit)).fetchall()
 
 
+def count_purged_links(conn, threat_id):
+    """영역 8: 연결은 남았지만 보관 기간 정리로 정규화 이벤트가 지워진 근거 수."""
+    return conn.execute(
+        """
+        SELECT count(*) AS n FROM threat_event_link l
+         WHERE l.threat_id = %s AND NOT EXISTS (SELECT 1 FROM normalized_event ne
+                                                  WHERE ne.event_id = l.event_id AND ne.event_time = l.event_time)
+        """, (threat_id,)).fetchone()["n"]
+
+
 def count_links(conn, threat_id):
     return conn.execute("SELECT count(*) AS n FROM threat_event_link WHERE threat_id = %s",
                         (threat_id,)).fetchone()["n"]

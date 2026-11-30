@@ -207,10 +207,11 @@ AUDIT_UPDATE = 'UPDATE'
 AUDIT_DELETE = 'DELETE'
 
 
-def audit(conn, menu, action, target_table, target_id, before, after, summary, selflog=True):
+def audit(conn, menu, action, target_table, target_id, before, after, summary, selflog=True, actor_id=None):
     """호출한 쪽 트랜잭션 안에서 기록된다. 업무 변경이 롤백되면 이력도 함께 롤백.
 
     selflog: SIEM 자체 기록(event=admin_action)도 남길지. 커밋된 뒤에만 전송된다 (services.selflog).
+    actor_id: 요청 밖에서 사람 대신 기록할 때의 작업자 (예: 예약된 설정 적용 = 예약한 관리자). 없으면 현재 사용자.
     """
     conn.execute(
         """
@@ -218,7 +219,7 @@ def audit(conn, menu, action, target_table, target_id, before, after, summary, s
                                      before_value, after_value, summary, client_ip)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s::inet)
         """,
-        (current_user_id(conn), menu, action, target_table,
+        (actor_id if actor_id is not None else current_user_id(conn), menu, action, target_table,
          None if target_id is None else str(target_id),
          jsonb(_json_safe(before)), jsonb(_json_safe(after)),
          truncate(summary, AUDIT_SUMMARY_MAX_LENGTH), client_ip()),

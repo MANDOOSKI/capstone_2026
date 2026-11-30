@@ -77,8 +77,18 @@ def data_start(conn):
     return None if t is None else _floor_hour(t)
 
 
-# ponytail: 로그 보관 기간 정리(영역 8)가 원본 파티션을 지울 때 같은 시각 이전의 stat_event_hourly · stat_raw_hourly ·
-# stat_hour_state 행도 여기(집계 모듈)에 함수 하나로 지운다. 지금은 정리 없음 (행 수 = 시각 수 × 조합, 400일이면 작다)
+def purge_stats(conn, cutoff, dry_run=False):
+    """로그 보관 기간 정리(영역 8, services.retention)가 부른다: cutoff 이전 시각의 집계 · 집계 상태 행 삭제.
+    호출한 쪽 트랜잭션. 반환: 테이블별 행 수 (dry_run 이면 지울 행 수)."""
+    out = {}
+    for table in ("stat_event_hourly", "stat_raw_hourly", "stat_hour_state"):
+        if dry_run:
+            out[table] = conn.execute(f"SELECT count(*) AS n FROM {table} WHERE bucket_hour < %s", (cutoff,)).fetchone()["n"]
+        else:
+            out[table] = conn.execute(f"DELETE FROM {table} WHERE bucket_hour < %s", (cutoff,)).rowcount
+    return out
+
+
 def _lock(conn, wait=False):
     """집계기 · rebuild 공용 세션 advisory lock (dashboard.stat_lock_key). 시각마다 커밋하므로 트랜잭션 잠금이 아니다."""
     key = _setting(conn, "dashboard.stat_lock_key")

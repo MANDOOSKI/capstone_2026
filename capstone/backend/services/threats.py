@@ -160,6 +160,8 @@ def detail(conn, threat_id, log_limit=DETAIL_LOGS):
                                                    "observed_masked": observed_masked},   # 영역5 보강(M4)
         "alert": alert_ref,
         "linked_log_count": events.count_links(conn, threat_id),
+        # 영역 8: 보관 기간 정리로 원본이 지워진 근거 이벤트 수 (연결은 남는다 → 화면에 '보관 기간 경과로 삭제됨')
+        "purged_log_count": events.count_purged_links(conn, threat_id),
         "logs": logs,
     }
 

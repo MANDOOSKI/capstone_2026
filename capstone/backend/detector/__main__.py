@@ -7,6 +7,7 @@
 - heartbeat: service_status DETECTOR 행, detect.heartbeat_sec 주기 (탐지가 길게 걸려도 상태가 끊기지 않게 별도 스레드)
 - SIGINT/SIGTERM: 진행 중 배치를 마치고 종료, DOWN 기록
 - 영역 6: 탐지 뒤 대시보드 시간별 집계(services.dashboard.aggregate_safe). 자기 연결 · 시간 상한, 실패해도 탐지는 계속
+- 영역 8: 하루 한 번 log.purge_time 이 지나면 보관 기간 정리(services.retention, 별도 스레드 · 자기 연결)
 """
 import logging
 import os
@@ -16,7 +17,7 @@ import threading
 
 from config import Config
 from database.db import connect
-from services import dashboard, detect, settings
+from services import dashboard, detect, retention, settings
 from services.common import config_value
 
 log = logging.getLogger('detector')
@@ -60,9 +61,11 @@ def tick(engine, config, status, stop):
             status.set('UP', f"최근 실행: 이벤트 {r['processed']}건 처리, 위협 이벤트 {r['created']}건 생성")
     except Exception as e:  # noqa: BLE001 — DB 연결 실패 등: 커서는 그대로라 다음 회차에 다시
         log.exception('탐지 엔진 실행 실패')
-        status.set('DEGRADED', f'탐지 실패: {e}')
-        detect.heartbeat(config, 'DEGRADED', f'탐지 실패: {e}')
+        # 보안점검: 상태 화면에는 오류 종류만 (예외 문구에 DB 호스트 · 포트 · 계정이 들어갈 수 있다. 원문은 로그에)
+        status.set('DEGRADED', f'탐지 실패: {type(e).__name__}')
+        detect.heartbeat(config, 'DEGRADED', f'탐지 실패: {type(e).__name__}')
     dashboard.aggregate_safe(config, stop)
+    retention.start_due(config)
 
 
 def main():

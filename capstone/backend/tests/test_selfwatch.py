@@ -1,5 +1,6 @@
 """SIEM 자체 이벤트 DB 감시 (parser.selfwatch, N1). siren_test 에서만: 커서 · 대상은 테스트가 직접 만들고 정리한다."""
 import io
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -198,7 +199,8 @@ def test_cursor_event_write_is_one_transaction(watch, db, monkeypatch):
 
 def test_lag_rows_not_read_until_old_enough(watch, db):
     r = lh(db, 'lag_' + uuid.uuid4().hex[:6], 'FAIL', 'NO_USER', age=0)
-    lag = float(setting('parse.self_watch_lag_sec'))
+    raw_lag = setting('parse.self_watch_lag_sec')   # 되돌릴 때 원래 JSON 값 그대로 (5 → 5.0 이 되지 않게)
+    lag = float(raw_lag)
     assert lag > 0
     watch.run()
     assert evs(db, 'login_history', [r['history_id']]) == []                                   # 아직 너무 최근
@@ -208,7 +210,7 @@ def test_lag_rows_not_read_until_old_enough(watch, db):
         watch.run()
         assert len(evs(db, 'login_history', [r['history_id']])) == 1
     finally:
-        db.execute("UPDATE system_setting SET setting_value=%s::jsonb WHERE setting_key='parse.self_watch_lag_sec'", (str(lag),))
+        db.execute("UPDATE system_setting SET setting_value=%s::jsonb WHERE setting_key='parse.self_watch_lag_sec'", (json.dumps(raw_lag),))
         settings.clear_cache()
 
 
@@ -241,13 +243,14 @@ def test_web_login_rows_become_events(watch, db, app, mk_user):
     do_login(c, u, 'Wrong-pw1!')
     do_login(c, u)
     c.post('/api/auth/logout', json={})
-    lag = float(setting('parse.self_watch_lag_sec'))
+    raw_lag = setting('parse.self_watch_lag_sec')   # 되돌릴 때 원래 JSON 값 그대로 (5 → 5.0 이 되지 않게)
+    lag = float(raw_lag)
     db.execute("UPDATE system_setting SET setting_value='0'::jsonb WHERE setting_key='parse.self_watch_lag_sec'")
     settings.clear_cache()
     try:
         watch.run()
     finally:
-        db.execute("UPDATE system_setting SET setting_value=%s::jsonb WHERE setting_key='parse.self_watch_lag_sec'", (str(lag),))
+        db.execute("UPDATE system_setting SET setting_value=%s::jsonb WHERE setting_key='parse.self_watch_lag_sec'", (json.dumps(raw_lag),))
         settings.clear_cache()
     rows = db.execute("SELECT history_id FROM login_history WHERE input_login_id=%s ORDER BY history_id", (u['login_id'],)).fetchall()
     got = [e['event_type_code'] for e in evs(db, 'login_history', [r['history_id'] for r in rows])]

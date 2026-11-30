@@ -23,10 +23,11 @@ const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
 // 시리즈 t: 날짜(YYYY-MM-DD)면 MM-DD, 일시면 HH시
 const tLabel = (t) => (String(t).length > 10 ? String(new Date(t).getHours()).padStart(2, '0') + '시' : String(t).slice(5))
 
-const ink = '#1A1F27'
-const sub = { fontSize: 12, color: '#4A5462' }
-const paperTd = { color: ink, borderBottom: '1px solid #D9DEE5', padding: '6px 0' }
-const BAR = '#2F6FD6'
+// 미리보기 종이 색은 테마 변수 (index.css --paper-*)
+const ink = 'var(--paper-ink)'
+const sub = { fontSize: 12, color: 'var(--paper-sub)' }
+const paperTd = { color: ink, borderBottom: '1px solid var(--paper-line)', padding: '6px 0' }
+const BAR = 'var(--chart)'
 
 // 미리보기 표 + 막대 (수치가 글자로 보인다)
 function PaperTable({ title, rows, mono }) {
@@ -41,7 +42,7 @@ function PaperTable({ title, rows, mono }) {
               <tr key={i}>
                 <td style={paperTd} className={mono ? 'mono' : undefined}>{name}</td>
                 <td style={{ ...paperTd, width: '35%' }} aria-hidden="true">
-                  <div style={{ height: 6, background: '#E3E7ED', borderRadius: 3 }}><div style={{ height: '100%', width: (n / max) * 100 + '%', background: BAR, borderRadius: 3 }} /></div>
+                  <div style={{ height: 6, background: 'var(--paper-track)', borderRadius: 3 }}><div style={{ height: '100%', width: (n / max) * 100 + '%', background: BAR, borderRadius: 3 }} /></div>
                 </td>
                 <td style={{ ...paperTd, textAlign: 'right', width: 80 }}>{num(n)}</td>
               </tr>
@@ -60,10 +61,10 @@ function Series({ points }) {
   return (
     <>
       <svg viewBox={`0 0 ${points.length * 10} 100`} preserveAspectRatio="none" width="100%" height="110" aria-hidden="true"
-           style={{ display: 'block', borderBottom: '1px solid #C5CCD6' }}>
+           style={{ display: 'block', borderBottom: '1px solid var(--paper-axis)' }}>
         {points.map((p, i) => {
           const h = (p.count / max) * 96
-          return <rect key={i} x={i * 10 + 1.5} width={7} y={100 - h} height={h} fill={BAR}><title>{`${tLabel(p.t)} · ${num(p.count)}건`}</title></rect>
+          return <rect key={i} x={i * 10 + 1.5} width={7} y={100 - h} height={h} style={{ fill: BAR }}><title>{`${tLabel(p.t)} · ${num(p.count)}건`}</title></rect>
         })}
       </svg>
       <div style={{ display: 'flex', marginTop: 4 }} aria-hidden="true">
@@ -147,7 +148,7 @@ function Reports() {
       <div className="split">
         <form className="card stack" style={{ flex: '1 1 420px', gap: 16 }} aria-label="보고서 생성" onSubmit={(e) => e.preventDefault()}>
           <h2>보고서 생성</h2>
-          <div className="field"><span style={{ fontSize: 13, color: '#AEB7C4' }}>기간 단위</span>
+          <div className="field"><span style={{ fontSize: 13, color: 'var(--text-2)' }}>기간 단위</span>
             <div className="seg" role="group" aria-label="기간 단위">
               {PERIODS.map(([k, l]) => (
                 <button key={k} type="button" className={periodType === k ? 'on' : ''} aria-pressed={periodType === k} onClick={() => choosePeriod(k)}>{l}</button>
@@ -176,12 +177,12 @@ function Reports() {
           <div className="card-head" style={{ marginBottom: 0 }}><h2>미리보기</h2><span className="muted" style={{ fontSize: 13 }}>{preview?.title ?? ''}</span></div>
           {previewError && <p className="error" role="alert">{previewError}</p>}
           {!preview ? <p className="muted">{items.length ? '불러오는 중' : '항목을 고르면 미리보기가 나옵니다.'}</p> : (
-            <div style={{ background: '#F7F8FA', color: ink, borderRadius: 8, padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div style={{ background: 'var(--paper)', border: '1px solid var(--line-2)', color: ink, borderRadius: 8, padding: '28px 32px', display: 'flex', flexDirection: 'column', gap: 18 }}>
               <div style={{ borderBottom: `2px solid ${ink}`, paddingBottom: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
                 <div><div style={sub}>경보기 SIEM</div><div style={{ fontSize: 20, fontWeight: 700 }}>{preview.title}</div></div>
                 <div style={sub}>
                   <span className="mono">{preview.start_date} ~ {preview.end_date}</span>
-                  {preview.in_progress && <span style={{ marginLeft: 8, fontWeight: 600, color: '#B54708' }}>진행 중</span>}
+                  {preview.in_progress && <span style={{ marginLeft: 8, fontWeight: 600, color: 'var(--paper-warn)' }}>진행 중</span>}
                   <div>생성 {formatTime(preview.generated_at)}</div>
                 </div>
               </div>
@@ -189,7 +190,7 @@ function Reports() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 12 }}>
                   <div><div style={sub}>보안 이벤트</div><div style={{ fontSize: 20, fontWeight: 700 }}>{num(ev.total)}</div></div>
                   {SEVERITIES.map(([c, l]) => (
-                    <div key={c}><div style={sub}>{l}</div><div style={{ fontSize: 20, fontWeight: 700, color: c === 'CRITICAL' ? '#B42318' : undefined }}>{num(ev.by_severity?.[c])}</div></div>
+                    <div key={c}><div style={sub}>{l}</div><div style={{ fontSize: 20, fontWeight: 700, color: c === 'CRITICAL' ? 'var(--paper-crit)' : undefined }}>{num(ev.by_severity?.[c])}</div></div>
                   ))}
                 </div>
                 <div><div style={{ fontWeight: 600, marginBottom: 8 }}>기간별 보안 이벤트 통계</div><Series points={ev.series} /></div>

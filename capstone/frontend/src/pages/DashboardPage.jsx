@@ -49,10 +49,10 @@ function TrendBars({ points, fmt, caption }) {
   return (
     <>
       <svg viewBox={`0 0 ${points.length * 10} 160`} preserveAspectRatio="none" width="100%" height="180"
-           aria-hidden="true" style={{ display: 'block', borderBottom: '1px solid #263040' }}>
+           aria-hidden="true" style={{ display: 'block', borderBottom: '1px solid var(--line-2)' }}>
         {points.map((p, i) => {
           const h = (p.count / max) * 156
-          return <rect key={i} x={i * 10 + 1.5} width={7} y={160 - h} height={h} fill="#4C9AFF"><title>{`${fmt(p.t)} · ${num(p.count)}건`}</title></rect>
+          return <rect key={i} x={i * 10 + 1.5} width={7} y={160 - h} height={h} style={{ fill: 'var(--chart)' }}><title>{`${fmt(p.t)} · ${num(p.count)}건`}</title></rect>
         })}
       </svg>
       <div style={{ display: 'flex', marginTop: 6 }} aria-hidden="true">
@@ -79,7 +79,7 @@ function HBars({ rows, mono, ranked }) {
             <span>{ranked && <span className="muted" style={rankStyle}>{i + 1}</span>}<span className={mono ? 'mono' : undefined}>{r.label}</span></span>
             <span style={{ fontWeight: 600 }}>{num(r.count)}</span>
           </div>
-          <div className="meter" style={{ height: 6, borderRadius: 3 }}><div style={{ background: '#4C9AFF', width: pct(r.count, max), height: '100%' }} /></div>
+          <div className="meter" style={{ height: 6, borderRadius: 3 }}><div style={{ background: 'var(--chart)', width: pct(r.count, max), height: '100%' }} /></div>
         </li>
       ))}
     </ol>
@@ -296,7 +296,7 @@ export default function DashboardPage() {
               {!d.recent_alerts?.length ? <Empty /> : (
                 <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column' }}>
                   {d.recent_alerts.map((a) => (
-                    <li key={a.alert_id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid #1E2733' }}>
+                    <li key={a.alert_id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                       <Sev value={a.severity} />
                       <div style={{ flex: '1 1 auto', minWidth: 0 }}>
                         <a href="#alerts" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'inherit' }}>{a.title}</a>

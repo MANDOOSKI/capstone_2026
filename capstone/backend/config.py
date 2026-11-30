@@ -95,6 +95,8 @@ class Config:
     LOGS_QUERY_TIMEOUT_MS = int(os.environ.get('LOGS_QUERY_TIMEOUT_MS', '5000'))
     # 보고서 PDF 글꼴(system_setting report.font_path)이 있어도 되는 디렉터리 (콜론 구분, 실제 경로 기준)
     REPORT_FONT_DIRS = os.environ.get('REPORT_FONT_DIRS', '/usr/share/fonts:/usr/local/share/fonts')
+    # 저장 공간 화면의 디스크 사용량 경로. 비우면 / (앱 롤은 PostgreSQL data_directory 를 읽을 권한이 없다)
+    STORAGE_PATH = os.environ.get('STORAGE_PATH', '')
     # SIEM 자체 기록용 내부 수집 대상 이름의 기본값. 실제 값은 system_setting parse.self_target_name (없을 때만 이 값)
     SELF_TARGET_NAME_DEFAULT = 'SIEM 자체 기록'
 

@@ -9,7 +9,7 @@ import AlertsPage from './pages/AlertsPage.jsx'
 import ReportsPage from './pages/ReportsPage.jsx'
 import SettingsPage from './pages/SettingsPage.jsx'
 import PasswordPage from './pages/PasswordPage.jsx'
-import { api, setSession } from './api.js'
+import { api, applyTheme, setSession } from './api.js'
 
 const PAGES = {
   dashboard: DashboardPage,
@@ -56,6 +56,7 @@ export default function App() {
   const [now, setNow] = useState(Date.now)
   const [logoutError, setLogoutError] = useState('')
   const [policy, setPolicy] = useState(null)   // GET /auth/policy (공개). 화면 갱신 주기 · 안내 문구 값
+  const [prefs, setPrefs] = useState(null)     // GET /settings/preferences (테마 · 목록 표시 항목)
   const inApp = page !== 'login'
 
   useEffect(() => {
@@ -73,6 +74,13 @@ export default function App() {
   useEffect(() => {
     if (!policy) api('/auth/policy', { background: true }).then(setPolicy).catch(() => {})
   }, [page, policy])
+
+  // 화면 설정: 로그인 후 한 번 받아 테마 적용 (로그아웃하면 비워서 다음 사용자 것을 다시 받는다)
+  useEffect(() => {
+    if (!inApp) return setPrefs(null)
+    if (!prefs) api('/settings/preferences', { background: true })
+      .then((p) => { setPrefs(p); applyTheme(p.theme) }).catch(() => {})
+  }, [page, inApp, prefs])
 
   // 로그인 사용자 · 세션 만료 시각 (메뉴 이동 · ui_session_refresh_sec 마다 갱신. 다른 API 호출이 만료를 연장했을 수 있음)
   useEffect(() => {
@@ -151,7 +159,7 @@ export default function App() {
             </a>
           ))}
         </nav>
-        <div style={{ marginTop: 'auto', borderTop: '1px solid #1E2733', padding: '16px 8px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ marginTop: 'auto', borderTop: '1px solid var(--line)', padding: '16px 8px 0', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 13, fontWeight: 600 }}>
             {me ? `${me.display_name} (${ROLES[me.role] ?? me.role})` : '확인 중'}
           </div>
@@ -163,7 +171,7 @@ export default function App() {
         </div>
       </aside>
       <main className="main">
-        <Page me={me} policy={policy} />
+        <Page me={me} policy={policy} prefs={prefs} setPrefs={setPrefs} />
       </main>
     </div>
   )

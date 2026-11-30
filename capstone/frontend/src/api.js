@@ -67,3 +67,12 @@ export function takeSession(key) {
 export function setSession(key, value) {
   try { sessionStorage.setItem(key, value) } catch { /* 무시 */ }
 }
+
+// 테마 적용 (light/dark/system). index.html 이 다음 접속 첫 화면에 쓰도록 localStorage 에도 둔다
+const THEMES = ['light', 'dark', 'system']
+export function applyTheme(theme) {
+  let t = String(theme ?? '').toLowerCase()
+  if (!THEMES.includes(t)) t = 'system'   // 허용 목록 밖 값은 쓰지 않는다
+  document.documentElement.dataset.theme = t
+  try { localStorage.setItem('theme', t) } catch { /* 무시 */ }
+}

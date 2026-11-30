@@ -244,8 +244,8 @@ export default function AnalysisPage({ me }) {
                   {cur.log_type_code && <span className="b info">{typeName(cur.log_type_code)}</span>}<Sev value={cur.severity} />
                 </div>
               </div>
-              <div style={{ background: '#12202F', border: '1px solid #1F3A5F', borderRadius: 8, padding: '14px 16px' }}>
-                <h3 style={{ color: '#8EC0FF' }}>이벤트 흐름 3줄 요약</h3>
+              <div style={{ background: 'var(--summary-bg)', border: '1px solid var(--sel)', borderRadius: 8, padding: '14px 16px' }}>
+                <h3 style={{ color: 'var(--blue)' }}>이벤트 흐름 3줄 요약</h3>
                 {fresh?.summary?.length
                   ? <ol style={{ margin: 0, paddingLeft: 20, display: 'flex', flexDirection: 'column', gap: 6, lineHeight: 1.55 }}>
                       {fresh.summary.map((s, i) => <li key={i}>{s}</li>)}
@@ -273,7 +273,8 @@ export default function AnalysisPage({ me }) {
                 <div><h3>관련 로그 원문</h3>
                   <pre className="code">{fresh?.logs?.length
                     ? fresh.logs.map((l) => l.raw_message ?? `${formatTime(l.event_time)} ${l.host_name ?? ''} ${l.event_type_code ?? ''} (원문 숨김)`).join('\n')
-                    : '관련 로그가 없습니다.'}</pre></div>
+                    : '관련 로그가 없습니다.'}</pre>
+                  {fresh?.purged_log_count > 0 && <p className="muted small" style={{ margin: '6px 0 0' }}>보관 기간 경과로 삭제된 근거 로그 {fresh.purged_log_count}건</p>}</div>
               </div>
             </>}
           </div>

@@ -4,7 +4,7 @@
 
 > 기준: 실제 코드(브랜치별 최신). 설계 결정(Q 번호)과 코드가 다르면 코드를 기준으로 썼다.
 > 경로는 `capstone/` 기준이다. 예: `backend/services/auth.py`
-> 영역이 늘면 이 파일에 장을 추가한다(4장 분석·위험 등급, 5장 탐지·경보, 6장 통합 대시보드, 7장 보고서 관리는 있다. 영역 8(No 213–238)의 시스템 설정 등은 아직 장이 없다).
+> 영역이 늘면 이 파일에 장을 추가한다(영역 1~8이 모두 장으로 있다: 1~3장, 4~8장). 설치·패키징(`install.sh`, systemd, HTTPS 등)은 별도 작업이다.
 
 ---
 
@@ -26,6 +26,8 @@
   - 6.1 개요·No 매핑 / 6.2 구성 파일 / 6.3 위젯과 데이터 원천 / 6.4 시간별 사전 집계 / 6.5 기간과 추이 / 6.6 API / 6.7 권한과 마스킹 / 6.8 화면 / 6.9 테이블·기록 규칙 / 6.10 설계 근거 / 6.11 운영 / 6.12 검증 결과
 - [7장 보고서 관리](#7장-보고서-관리) (No 187–212)
   - 7.1 개요·No 매핑 / 7.2 구성 파일 / 7.3 보고서의 조건 / 7.4 서버에 파일을 두지 않는다 / 7.5 숫자와 파일 / 7.6 API / 7.7 화면 / 7.8 권한 / 7.9 테이블·기록 규칙 / 7.10 설계 근거 / 7.11 운영 / 7.12 검증 결과
+- [8장 시스템 설정](#8장-시스템-설정) (No 213–238)
+  - 8.1 개요·No 매핑 / 8.2 구성 파일 / 8.3 설정값과 검증 메타데이터 / 8.4 로그 보관 기간과 자동 정리 / 8.5 경보 정책 / 8.6 화면 설정 / 8.7 시스템 상태·버전·저장 공간 / 8.8 이력 / 8.9 API / 8.10 권한 / 8.11 테이블·기록 규칙 / 8.12 설계 근거 / 8.13 운영 / 8.14 검증 결과
 - [부록 A 설정값 목록](#부록-a-설정값-목록) / [부록 B API 목록](#부록-b-api-목록) / [부록 C 알려진 한계](#부록-c-알려진-한계)
 
 (2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장은 영역 번호 순서에 맞춰 3장과 5장 사이에 있고, 4장의 위협·경보는 5장이 만든다.)
@@ -51,10 +53,10 @@ flowchart LR
 
 | 프로세스 | 실행 | 하는 일 | 상태 표시 |
 |---|---|---|---|
-| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 규칙 관리·경보 처리·분석·위험 등급 재정의 API (4·5장), 대시보드 조회·화면 설정 API (6장), 보고서 미리 보기·생성·이력 API (7장) | `/api/health` |
+| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 규칙 관리·경보 처리·분석·위험 등급 재정의 API (4·5장), 대시보드 조회·화면 설정 API (6장), 보고서 미리 보기·생성·이력 API (7장), 설정·경보 정책·상태·이력 API (8장) | `/api/health` |
 | 수집기 | `python -m collector` | Syslog 수신, REST 수집, 업로드 적재 (2장) | `service_status` `COLLECTOR` |
 | 파서 | `python -m parser` | `raw_log`(PENDING) → `normalized_event`, SIEM 자체 이벤트(DB 감시) (3장) | `service_status` `PARSER` |
-| 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 탐지 뒤에 **대시보드 시간별 집계**(6장)도 한다. 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
+| 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 탐지 뒤에 **대시보드 시간별 집계**(6장)와 **하루 한 번 로그 보관 기간 정리**(8장)도 한다. 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
 
 데이터 흐름(한 줄): 장비 → (Syslog) 수집기 → `raw_log`(`parse_status=PENDING`) → 파서 → `normalized_event`(+ `parse_result`) → 탐지 → 위협 이벤트·경보. SIEM 자신의 로그인·관리자 작업은 `login_history`·`admin_audit_log`를 파서가 직접 읽어 `siren_*` 이벤트로 만든다(DB 감시, 3.9). 같은 내용이 로컬 syslog로도 사본이 나간다.
 
@@ -69,8 +71,9 @@ flowchart LR
 | 5 | 탐지·경보 | 117–152 | `detection_rule`, `threat_event`, `threat_event_link`, `alert`, `alert_history`, `alert_policy`, `parse_cursor` |
 | 6 | 통합 대시보드 | 153–186 | `user_preference`(TB_22), `stat_event_hourly`(TB_23), `stat_raw_hourly`, `stat_hour_state`, `parse_cursor`(`dashboard_dirty`) |
 | 7 | 보고서 관리 | 187–212 | `report`(TB_24) |
+| 8 | 시스템 설정 | 213–238 | `system_setting`(TB_25, 검증 메타데이터), `alert_policy`, `user_preference`, `service_status`, `admin_audit_log`, `login_history` |
 
-분석·위험 등급(영역 4)은 4장, 탐지·경보(영역 5)는 5장, 통합 대시보드(영역 6)는 6장, 보고서 관리(영역 7)는 7장이다. 4장은 5장이 만든 위협·경보를 읽고, 6장은 1~5장의 데이터를 요약해 보여 주며, 7장은 6장과 같은 숫자로 PDF·CSV 보고서를 만든다.
+분석·위험 등급(영역 4)은 4장, 탐지·경보(영역 5)는 5장, 통합 대시보드(영역 6)는 6장, 보고서 관리(영역 7)는 7장, 시스템 설정(영역 8)은 8장이다. 4장은 5장이 만든 위협·경보를 읽고, 6장은 1~5장의 데이터를 요약해 보여 주며, 7장은 6장과 같은 숫자로 PDF·CSV 보고서를 만들고, 8장은 앞 장들의 설정값을 화면에서 바꾸고 로그 보관 기간 정리를 맡는다.
 
 ### 0.3 설정 원칙
 
@@ -114,18 +117,19 @@ flowchart LR
 | 10 | `10_analysis.sql` | 영역 4: `severity_override`, 인덱스, `analysis.*` 설정값 6개 (01, 05, 06 다음, 99 앞) | 가능 |
 | 11 | `11_dashboard.sql` | 영역 6: `user_preference`, `stat_event_hourly`, `stat_raw_hourly`, `ix_raw_log_received`, `dashboard.*` 설정값 7개 (01, 02, 04, 06, 08 다음, 99 앞) | 가능 |
 | 12 | `12_report.sql` | 영역 7: `report`(TB_24), `ix_report_created`, `report.*` 설정값 6개 (01, 06 다음, 99 앞) | 가능 |
+| 13 | `13_settings.sql` | 영역 8: `system_setting` 검증 메타데이터 열·값(88개 키)과 보정, 새 설정 12개, `setting_pending_change`, 이벤트 유형 `siren_retention_reduce`·탐지 규칙, `user_preference` 테마 제약, 정리 함수(`purge_check_cutoff`·`purge_targets`·`purge_drop_partition`·`purge_default_batch`, 시험용 `create_month_partition`; `SECURITY DEFINER`), 앱 롤 `EXECUTE` 권한(psql 변수 `app_role` 필요) (01~12 다음, 99 앞) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 13 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
 - 하나라도 실패하면 `--single-transaction`으로 전체 롤백.
 - 롤·DB 이름은 **환경변수 > `backend/.env` > 기본값** 순서: `DB_USER`(앱 롤, 필수), `DB_OWNER`(소유자 롤, 기본 `siren_db`), `DB_TEST_NAME`(`--test`가 만드는 DB, 기본 `siren_test`). 식별자 형식(영문·숫자·밑줄)만 허용한다.
 - `99_grants.sql`은 psql 변수 `app_role`을 받는다. `init_db.sh`가 `DB_USER`를 `-v app_role=...`로 넘긴다. 직접 실행할 때는 변수를 줘야 한다.
-- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다(10이 만든 `severity_override`, 11이 만든 `user_preference`·`stat_*`, 12가 만든 `report` 포함).
+- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다(10이 만든 `severity_override`, 11이 만든 `user_preference`·`stat_*`, 12가 만든 `report`, 13이 만든 함수의 실행 권한 포함).
 - **`ensure_partitions(n)`**: 이번 달부터 n개월 뒤까지 `raw_log`·`normalized_event`·`parse_result`의 월 파티션을 만들고 DEFAULT에 쌓인 해당 월 행을 새 파티션으로 옮긴다. 소유자 롤로 실행하며 PUBLIC의 실행 권한은 회수했고 `search_path`를 고정했다. 정의가 07(2개 테이블)과 08(3개 테이블)에 있으므로 **07 뒤에는 08도 함께** 실행한다. 정기 실행 타이머는 설치 단계에서 붙인다.
 - 파티션 경계는 UTC, 화면 날짜·수집 구간·통계 날짜는 KST다.
 
@@ -139,7 +143,7 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 (.venv) user@vm:~/바탕화면/capstone/backend$ flask --app run create-admin admin --name 관리자 --role ADMIN   # 첫 계정(1.9)
 ```
 
-- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다. 탐지기가 꺼져 있으면 이벤트는 쌓이고 경보만 안 생기며(대시보드 시간별 집계도 멈춘다), 켜면 커서(`parse_cursor`) 이후부터 따라잡는다.
+- 순서는 상관없다. 수집기가 꺼져 있으면 로그가 안 들어오고, 파서가 꺼져 있으면 `raw_log`가 `PENDING`으로 쌓였다가 켜면 따라잡는다. 탐지기가 꺼져 있으면 이벤트는 쌓이고 경보만 안 생기며(대시보드 시간별 집계와 로그 보관 기간 정리도 멈춘다), 켜면 커서(`parse_cursor`) 이후부터 따라잡는다.
 - 웹의 디버거는 `FLASK_DEBUG=1`일 때만 켜진다(운영에서는 반드시 0). 개발용 API(`/api/dev/*`)는 `APP_PROFILE=dev`일 때만 등록되고 ADMIN만 쓸 수 있다.
 - 운영의 서비스화(systemd 유닛, 포트 514)는 2.8.3. 설치 스크립트(`install.sh`)가 계정 생성·유닛 등록·파티션 타이머를 묶을 예정이다.
 - **pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다**(3.11). 테스트 DB는 `./init_db.sh --test`.
@@ -161,6 +165,9 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 | 위험 등급 재정의 승인·반려(요청자 본인 제외, 영역 4) | O | X | X |
 | 대시보드 조회, 내 화면 설정(영역 6) | O | O | O (계정 없음, 6.7) |
 | 보고서 미리 보기·생성·이력·다시 내려받기(영역 7) | O | O | X (403, 메뉴 숨김) |
+| 설정값 조회·변경, 저장 공간, 작업·로그인 이력(영역 8) | O | X | X |
+| 경보 정책·시스템 상태·내 화면 설정 조회(영역 8) | O | O | O |
+| 경보 정책 변경(영역 8) | O | X | X |
 | 탐지 규칙 등록·수정·활성화·삭제(영역 5) | O | X | X |
 | 경보 상태 변경·오탐 지정(영역 5) | O | O | X |
 | 위협 상세의 원문·계정·관측값(영역 5) | O | O | X (마스킹, 5.8) |
@@ -1202,6 +1209,7 @@ flowchart LR
 | `siren_account_locked` | SIEM 계정 잠금 | AUTH | SIEM 반복 인증 시도 | T1110 | MEDIUM |
 | `siren_logout` | SIEM 로그아웃 | AUTH | - | - | INFO |
 | `siren_admin_action` | SIEM 관리자 작업 | AUTH | - | - | INFO |
+| `siren_retention_reduce` | SIEM 로그 보관 기간 단축 예약 | AUTH | 감사 기능 무력화 | T1070 | HIGH |
 
 기존(04) 유형은 비어 있는 값만 채운다(화면에서 바꾼 값은 유지): `ssh_auth_failed`(SSH 반복 인증 시도, T1110, LOW), `ssh_login_success`(T1078, INFO), `sudo_exec`(권한 상승, T1548.003, LOW), `user_created`(계정 생성, T1136, MEDIUM), `user_deleted`(계정 삭제, T1531, MEDIUM), `usermod`(계정 권한 변경, T1098, MEDIUM), `auditd_stopped`(감사 기능 무력화, T1562.001, HIGH), `audit_rule_changed`(T1562.001, MEDIUM), `http_403`(웹 경로 탐색, T1595.003, LOW).
 
@@ -1400,7 +1408,8 @@ SIEM 자신의 보안 사건(로그인, 잠금, 관리자 작업)도 탐지 대�
 | | `LOCKED` | `siren_login_failed`(`reason=LOCKED`) | 그 아이디의 **직전 행이 LOCKED가 아니면** `siren_account_locked`도 추가 |
 | | `LOGOUT` | `siren_logout` | `reason` |
 | | `EXPIRED` | (만들지 않음) | |
-| `admin_audit_log` | `LOCK` 외 모든 action | `siren_admin_action` | `action`, `menu`, `target`, `summary`, `role` |
+| `admin_audit_log` | `RETENTION_REDUCE`(8.4.2) | `siren_retention_reduce`(HIGH) | `action`, `menu`, `target`, `summary` |
+| `admin_audit_log` | `LOCK`·`RETENTION_REDUCE` 외 모든 action | `siren_admin_action` | `action`, `menu`, `target`, `summary`, `role` |
 | | `LOCK` | (만들지 않음) | 실제 계정에만 있어 가짜 잠금과 구분되기 때문 |
 
 - 잠금 이벤트는 `login_history`의 `LOCKED` 행이 기준이라 **실제 계정과 가짜 잠금(없는 ID·비활성)이 같은 모양**으로 만들어진다(계정 존재 여부가 드러나지 않음). **한계**: 잠금된 뒤 시도가 한 번도 없으면 잠금 이벤트는 생기지 않는다.
@@ -1827,7 +1836,7 @@ flowchart LR
 - **규칙 읽기**: 배치마다 활성·미삭제 규칙을 새로 읽어 컴파일한다. 컴파일에 실패한 규칙(위험 정규식 등)은 로그(`탐지 규칙 #N '이름' 조건 오류로 건너뜀`)를 남기고 건너뛴다. 규칙 하나 때문에 전체 탐지가 멈추지 않는다.
 - **오류**: 한 회차가 예외로 실패하면(DB 연결 끊김 등) 롤백되어 커서는 그대로이고, 상태를 `DEGRADED`로 기록한 뒤 다음 주기에 다시 한다.
 - **설정값 형식 오류**: 탐지기가 읽는 정수 설정(`detect.*`)은 `settings.get_int()`로 읽는다. 키가 없거나 정수가 아니면 경고를 남기고 시드와 같은 기본값을 쓴다. 매 회차가 설정 오류로 멈추지 않게 한 것이다.
-- **heartbeat**(`DETECTOR` 행): 별도 스레드가 `detect.heartbeat_sec`(10초)마다 갱신한다(탐지가 길어도 상태가 끊기지 않는다). 상태 `UP`/`DEGRADED`/`DOWN`, `message`는 마지막 실행 결과(`최근 실행: 이벤트 N건 처리, 위협 이벤트 M건 생성`). 이 행을 화면에 보여 주는 곳은 아직 없다. DB에서 본다(5.11).
+- **heartbeat**(`DETECTOR` 행): 별도 스레드가 `detect.heartbeat_sec`(10초)마다 갱신한다(탐지가 길어도 상태가 끊기지 않는다). 상태 `UP`/`DEGRADED`/`DOWN`, `message`는 마지막 실행 결과(`최근 실행: 이벤트 N건 처리, 위협 이벤트 M건 생성`). 이 행은 8장의 시스템 정보 화면(`GET /api/system/status`)이 보여 준다. DB에서도 본다(5.11).
 - **종료**: `SIGINT`/`SIGTERM` → 현재 배치를 마치고 `DOWN`(`탐지기 종료`)을 기록한다. 파일 권한은 `umask 077`.
 - **dev 수동 실행**: `services.detect.run_once(config)`는 같은 커서와 같은 잠금을 쓴다(5.7.4). 탐지기가 돌고 있으면 `skipped: true`로 바로 돌아온다.
 - **대시보드 집계(6장)**: 한 회차에서 탐지가 끝나면 `dashboard.aggregate_safe`가 끝난 시간을 `stat_event_hourly`·`stat_raw_hourly`에 집계한다. 탐지와 다른 연결·트랜잭션이고 실패해도 탐지는 계속한다(6.4).
@@ -1883,7 +1892,7 @@ flowchart LR
 
 키를 만들 수 없는 이벤트(출발지 IP가 없는 로그 등)는 **반복 행위 탐지에서 제외**한다. 누구의 반복인지 알 수 없고, 하나로 묶으면 서로 다른 출처가 합산되어 오탐이 되기 때문이다.
 
-#### 5.4.4 기본 규칙 7개 (시드)
+#### 5.4.4 기본 규칙 8개 (시드)
 
 | 이름 | 방식 | 대상 | 조건 | 그룹 | 임계 | 등급 | 억제(초) | ATT&CK | 출처 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1894,6 +1903,7 @@ flowchart LR
 | 감사 로그 설정 변경·서비스 중지 | CONDITION | SYSTEM | `event_type_code` in `auditd_stopped`, `audit_rule_changed` | TARGET | - | CRITICAL | 120 | T1562 | 05, 09 |
 | 웹 관리자 경로 403 반복 | THRESHOLD | WEB, `http_403` | `extra.path` contains `/admin` | SOURCE_IP | 10분 > 20회 | LOW | 1800 | T1595 | 05 |
 | SIEM 로그인 반복 실패 | THRESHOLD | AUTH, `siren_login_failed` | (없음) | SOURCE_IP | 5분 > 10회 | HIGH | 600 | T1110 | 08 |
+| SIEM 로그 보관 기간 단축 | CONDITION | AUTH, `siren_retention_reduce` | (없음) | (없음) | - | HIGH | 0 | T1070 | 13 |
 
 09가 시드 규칙에 하는 일:
 
@@ -2526,7 +2536,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 - **웹을 재시작**하면 `/api/dashboard` 라우트와 CLI가 생긴다.
 - 탐지기를 오래 꺼 두면 켠 뒤 백필 한도(400일) 안에서 회차마다 따라잡고, 그보다 오래된 시각은 집계 없이 원본에서 센다(6.4).
 - **오래된 달을 빨리 채우려면** `dashboard-rebuild`(한 번에 31일)를 달마다 실행한다. 보고서(7장)가 집계 안 된 시각을 48시간 넘게 세야 하면 503이 나므로(7.5) 지난 달 보고서를 만들기 전에 필요할 수 있다.
-- **옛 집계 정리**: 로그 보관 기간 정리(영역 8)가 원본 파티션을 지울 때 `stat_event_hourly`·`stat_raw_hourly`·`stat_hour_state`의 같은 시각 이전 행도 지우도록 집계 모듈에 함수를 두는 것이 계획이다(지금은 정리가 없다. 행 수는 시각 수 × 조합이라 400일이어도 작다).
+- **옛 집계 정리**: 로그 보관 기간 정리(8장, 8.4)가 원본 파티션을 지울 때 `dashboard.purge_stats`가 `stat_event_hourly`·`stat_raw_hourly`·`stat_hour_state`의 `cutoff`가 속한 달 시작(UTC) 이전 행도 함께 지운다.
 - 늦게 저장된 과거 이벤트는 자동으로 감지해 그 시각을 다시 집계한다. 탐지기가 오래 꺼져 있던 사이에 저장된 것(마진 창 밖)이나 실패로 포기한 시각은 `dashboard-rebuild`(최대 31일)로 고친다.
 - 대시보드가 `429`면 동시 계산이 상한을 넘은 것이다. 잠시 뒤 다시 하거나 `dashboard.max_concurrent`를 조정한다. 전체 응답은 10초 캐시된다.
 
@@ -2680,7 +2690,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 - **fpdf2**로 A4 PDF를 만든다. 한글 글꼴은 설정 `report.font_path`(기본 Noto Sans CJK의 TTC 파일 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`)와 `report.font_index`(TTC 안의 면 번호, Noto Sans CJK는 `1` = 한국어)로 지정한다(Q1). PDF에는 사용한 글자의 글꼴이 **내장**된다.
 - 구성: 제목(16pt), 기간·생성 시각 머리, 항목마다 소제목 + 표(구분 / 값 / 막대). 막대는 항목 안의 최댓값 대비 비율의 사각형이다(차트 라이브러리를 쓰지 않는다). 쪽 아래에 `현재쪽 / 전체쪽`. 구분 이름은 60자까지만 표시한다.
-- **글꼴 경로 제한**: 설정 `report.font_path`는 영역 8의 설정 화면에서 바뀔 수 있으므로 서버가 임의 파일을 읽지 않게 막는다. 경로를 `realpath`(심볼릭 링크를 푼 실제 경로)로 바꾼 뒤 ① `.env`의 **`REPORT_FONT_DIRS`**(기본 `/usr/share/fonts:/usr/local/share/fonts`, 콜론으로 구분) 디렉터리 **아래**에 있고, ② 확장자가 **`.ttf`·`.otf`·`.ttc`**이며, ③ 파일이 있고, ④ `report.font_max_bytes`(52,428,800 = 50MB) 이하여야 한다.
+- **글꼴 경로 제한**: 설정 `report.font_path`는 설정 계열이라 바뀔 수 있다고 보고 서버가 임의 파일을 읽지 않게 막는다(8장의 설정 화면에서는 읽기 전용). 경로를 `realpath`(심볼릭 링크를 푼 실제 경로)로 바꾼 뒤 ① `.env`의 **`REPORT_FONT_DIRS`**(기본 `/usr/share/fonts:/usr/local/share/fonts`, 콜론으로 구분) 디렉터리 **아래**에 있고, ② 확장자가 **`.ttf`·`.otf`·`.ttc`**이며, ③ 파일이 있고, ④ `report.font_max_bytes`(52,428,800 = 50MB) 이하여야 한다.
 - **글꼴에 문제가 있으면** 500 `보고서 글꼴 설정을 확인하세요 (시스템 설정 report.font_path).`이고 실패 이력이 남는다. **응답에는 경로를 넣지 않는다**(내부 경로 노출 방지). 자세한 이유(`허용 디렉터리 밖`, `확장자`, `파일 없음`, `크기 초과`)와 경로는 **서버 로그에만** 남는다.
 
 #### 파일 이름과 응답 헤더
@@ -2772,7 +2782,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 | 결정 | 이유 |
 |---|---|
-| **Q1 PDF는 fpdf2, 한글은 시스템 글꼴 설정** | 순수 파이썬이라 설치가 쉽다. 한글 글꼴 파일은 저장소에 넣지 않고 환경의 Noto CJK TTC를 `report.font_path`·`report.font_index`로 가리킨다(환경마다 다를 수 있어서 설정). 이 설정은 영역 8에서 화면으로 바뀔 수 있으므로 경로를 `.env`의 허용 디렉터리·확장자·크기로 제한하고 오류에 경로를 싣지 않는다. CSV는 표준 `csv`와 BOM이면 충분하다 |
+| **Q1 PDF는 fpdf2, 한글은 시스템 글꼴 설정** | 순수 파이썬이라 설치가 쉽다. 한글 글꼴 파일은 저장소에 넣지 않고 환경의 Noto CJK TTC를 `report.font_path`·`report.font_index`로 가리킨다(환경마다 다를 수 있어서 설정). 이 설정은 화면으로 바뀔 수 있는 설정 계열이므로 경로를 `.env`의 허용 디렉터리·확장자·크기로 제한하고 오류에 경로를 싣지 않는다(8장은 `report.font_path`·`report.font_index`를 읽기 전용으로 둔다). CSV는 표준 `csv`와 BOM이면 충분하다 |
 | **Q2 파일을 서버에 두지 않음** | 사용자 아이디어("보고서는 다운받은 쪽에서만 저장"). 보고서에는 IP·건수가 들어 있어 서버에 쌓아 두면 보관·권한·삭제 문제가 생긴다. 조건만 기록하고 필요할 때 다시 만든다. 대가는 다시 생성한 보고서의 숫자가 달라질 수 있다는 것이고 머리말에 명시한다 |
 | **Q3 KST 달력 기간** | 사람이 읽는 보고서는 "11월 3주차 월~일"이 자연스럽다. 롤링 7일이 아니라 달력 단위. 진행 중인 기간은 표시하고 미래는 막는다 |
 | **Q4 대시보드와 같은 집계 함수** | 같은 기간의 숫자가 화면마다 다르면 신뢰가 깨진다. 집계 로직을 한 곳에 모아 공유한다 |
@@ -2806,7 +2816,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 - **한글 글꼴**: PDF를 만들 서버에 한글 글꼴 파일이 있어야 한다. 기본값은 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`(Noto CJK, Ubuntu의 `fonts-noto-cjk` 패키지 기준). 다른 경로나 파일이면 설정 `report.font_path`(와 TTC라면 `report.font_index`)를 바꾸되, 그 파일이 **`.env`의 `REPORT_FONT_DIRS`(기본 `/usr/share/fonts:/usr/local/share/fonts`) 아래**에 있고 확장자가 `.ttf`·`.otf`·`.ttc`이며 50MB(`report.font_max_bytes`) 이하여야 한다. 글꼴에 문제가 있으면 500과 실패 이력이 남고 **이유와 경로는 서버 로그에만** 나온다(`journal`이나 웹 로그에서 `보고서 글꼴 사용 불가`를 찾는다).
 - **집계가 비어 있을 때**: 새로 설치했거나 탐지기를 오래 꺼 두었다면 월간·지난 달 보고서가 503 `시간별 집계가 아직 따라잡는 중입니다`일 수 있다. 탐지기를 켜 두면 400일치를 따라잡는 데 약 13시간이 걸린다. 급하면 `dashboard-rebuild`(31일씩)로 해당 달을 먼저 채운다(6.11).
 - 웹을 재시작하면 라우트가 생긴다. 탐지기·파서·수집기는 바꿀 필요가 없다.
-- 파일 저장소가 없으므로 별도 정리 작업이 없다. 이력은 `report` 표에 쌓인다(보관 정책 없음).
+- 파일 저장소가 없으므로 별도 정리 작업이 없다. 이력은 `report` 표에 쌓인다(8장의 보관 기간 정리 대상이 아니다).
 
 ### 7.12 검증 결과 (개발 VM, 2026-11-30)
 
@@ -2817,92 +2827,409 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 ---
 
+## 8장 시스템 설정
+
+기능정의서 2차 No 213–238(영역 8). 관리자가 **화면에서 설정값을 바꾸고**, 로그 **보관 기간**을 정해 오래된 로그가 자동으로 정리되게 하며, **경보 발생 정책**과 **화면 설정(테마·목록 칼럼)**을 다루고, **시스템 상태·버전·저장 공간**과 **관리자 작업 이력·로그인 이력**을 본다. 앞의 장들이 "설정값은 `system_setting`에 둔다"고 미뤄 온 것을 여기서 화면과 검증으로 마무리한다. 계정 관리 화면은 없고 계정은 CLI(1.9)로 만든다. 이 장으로 영역 1~8이 모두 구현되었다(설치·패키징은 별도).
+
+> 이 장은 `feature/settings` 브랜치의 커밋하지 않은 변경 상태를 읽고 썼다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
+> 개발 VM에서 확인한 것(2026-11-30): 13을 적용했고 설정 88개 키 모두에 검증 메타데이터가 들어 있다. 탐지기를 재시작하자 보관 기간 정리가 한 번 돌아 로그에 `파티션 0개 삭제`가 남았다. `purge --dry-run`이 동작한다. 전체 pytest: **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**. 화면을 눌러 보는 시험은 따로 하지 않았다.
+
+### 8.1 개요와 기능정의서 매핑
+
+코드에 No가 적힌 구간(222–238)만 표기하고 나머지는 기능 단위로 묶었다(213–221은 추정).
+
+| 기능정의서 No | 기능 | 구현 위치 |
+|---|---|---|
+| 213–221(추정) | 설정값 조회·변경, 화면 설정(테마·목록 칼럼), 고급 설정 | `GET/PUT /api/settings*`, `services/sysconfig.py` |
+| 222–224 | 로그 보관 기간 설정과 자동 정리 | `log.retention_days`, `log.purge_time`, `services/retention.py`, CLI `purge` |
+| 225–228 | 경보 정책(등급별 발생 조건) | `GET/PUT /api/settings/alert-policy` |
+| 229–233 | 시스템 상태·버전·저장 공간 | `GET /api/system/status`, `/api/system/storage`, `backend/VERSION` |
+| 234–238 | 관리자 작업 이력(설정 변경 이력 포함)·로그인 이력 | `GET /api/system/audit-log`, `/api/system/login-history` |
+
+결정 사항(사용자 승인, 8.12): 전용 양식 + 고급 표(Q1 c), 하루 한 번 정리와 파티션 DROP(Q2), 경보 정책은 설정 화면에서(Q3 a), 테마·목록 칼럼은 사용자별(Q4), 상태·버전은 전 역할이고 저장 공간·이력은 ADMIN(Q5), **보관 기간 단축은 유예 뒤 적용하고 늘리기는 바로(Q6 a, 8.4.2)**.
+
+### 8.2 구성 파일
+
+#### 백엔드 (`backend/`)
+
+| 파일 | 역할 |
+|---|---|
+| `services/sysconfig.py` | 설정값 목록·검증·변경, **쌍 검사**, **보관 기간 단축 예약**(`_schedule_decrease`, `cancel_pending`, `apply_due_changes`), 경보 정책, 임계값 요약, 화면 설정(테마·칼럼), 상태·버전, 저장 공간, 작업 이력·로그인 이력(비밀 가림) |
+| `services/retention.py` | 보관 기간 정리(`run`: 대상마다 한 트랜잭션), 실행 판단(`_due`: 완료 표시·시도 횟수), 탐지기용 스레드(`start_due`, `run_due`), 예약 단축 적용 호출 |
+| `routes/settings.py` | `/api/settings`(설정값·단축 예약 취소·경보 정책·내 화면 설정), `/api/system`(상태·저장·이력), CLI `purge`. 키는 `^[a-z0-9_.]{1,100}$`가 아니면 404 |
+| `parser/selfwatch.py` | 감사 `RETENTION_REDUCE`를 자체 이벤트 `siren_retention_reduce`로 만든다(8.4.2) |
+| `services/common.py` | `audit(..., actor_id=)` 추가: 요청 밖에서 사람 대신 기록(예약 적용 = 예약한 관리자) |
+| `database/13_settings.sql` | `system_setting` 검증 메타데이터 열·시드(88개 키), 새 설정 12개, 범위 밖·실수 값 보정, `setting_pending_change`(단축 예약), 이벤트 유형 `siren_retention_reduce`와 시드 탐지 규칙, `user_preference` 테마 제약, 정리 함수 `purge_check_cutoff`·`purge_targets`·`purge_drop_partition`·`purge_default_batch`, 시험용 `create_month_partition`, `public` 스키마 CREATE 회수 (여러 번 실행해도 안전) |
+| `database/init_db.sh` | `ALL`에 `13` 추가 |
+| `detector/__main__.py` | 한 회차 끝에 `retention.start_due(config)`(하루 한 번 정리 시도) |
+| `services/dashboard.py` | `purge_stats`(옛 시간별 집계 행 삭제) 추가 |
+| `services/events.py`, `services/threats.py` | `count_purged_links`, 위협 상세의 `purged_log_count` |
+| `config.py`, `.env.example` | `STORAGE_PATH` |
+| `VERSION` | 버전 문자열 파일(`0.122`) |
+| `run.py` | `settings`, `system` Blueprint와 CLI 등록 |
+| `tests/test_settings.py`, `test_settings2.py`, `test_selfwatch.py` | 영역 8 테스트 |
+
+#### 프론트 (`frontend/`)
+
+| 파일 | 역할 |
+|---|---|
+| `src/pages/SettingsPage.jsx` | 시스템 설정 화면: 화면 설정, 로그 관리, 경보 설정, 시스템 정보, 이력, 고급 설정. 예약된 단축이 있으면 주황색 안내와 취소 버튼 |
+| `src/index.css`, `index.html` | 테마: 색을 CSS 변수로 바꾸고 라이트/시스템 값을 추가. `index.html`의 인라인 스크립트가 첫 화면의 깜빡임을 막고 **테마 값을 허용 목록으로만** 받는다. **Google Fonts 링크를 없애고 로컬 글꼴 목록만 쓴다**(외부 요청 없음) |
+| `src/App.jsx`, `src/api.js` | 로그인 뒤 내 화면 설정을 한 번 받아 테마 적용(`applyTheme`), 설정을 각 화면에 전달 |
+| `src/pages/LogsPage.jsx` | 정규화 이벤트 목록의 선택 칼럼을 설정에 따라 표시 |
+| `src/pages/{Analysis,Dashboard,Reports,Password}Page.jsx` | 하드코딩 색을 테마 변수로 바꿈 |
+
+### 8.3 설정값과 검증 메타데이터
+
+`system_setting`(TB_25)의 모든 키는 **메타데이터**를 갖는다. 13이 열을 추가하고 값을 채운다(88개 키).
+
+| 열 | 의미 |
+|---|---|
+| `value_type` | `int` / `bool` / `string` / `enum` / `time`(HH:MM) / `json` |
+| `min_value`, `max_value` | `int`는 값 범위, `string`은 글자 수 범위 |
+| `enum_values` | `enum`의 허용 값 목록(JSON) |
+| `editable` | 화면에서 바꿀 수 있는지(기본 FALSE) |
+| `category` | 화면에서 묶는 분류(`auth`, `log`, `collect`, `parse`, `detect`, `alert`, `analysis`, `dashboard`, `report`, `ui`, `system`) |
+
+- **모든 키를 고급 설정 표에 보여 주지만, 메타데이터가 있고 `editable`인 키만 바꿀 수 있다.** 서버가 `validate()`로 검증한다. 형식·범위가 틀리면 400(`{key} 값은 정수여야 합니다.`, `... 값은 8 ~ 64 사이여야 합니다.`, `... 값은 HH:MM (00:00 ~ 23:59) 형식입니다.`), 읽기 전용이거나 `json`이면 400 `변경할 수 없는 설정입니다: ...`, 없는 키는 404, **키 형식이 `^[a-z0-9_.]{1,100}$`가 아니면 404**. `bool`은 JSON 불리언, `int`는 정수(불리언 제외)여야 한다.
+- **읽기 전용(`editable = FALSE`) 키**: 잠금 키(`log.purge_lock_key`, `detect.advisory_lock_key`, `dashboard.stat_lock_key`), 프로세스 루프 주기(`collect.heartbeat_sec`, `parse.heartbeat_sec`, `detect.heartbeat_sec`), 바꾸면 처리가 깨지는 값(`parse.default_timezone`, `parse.self_target_name`, `detect.startup_lookback_min`), 파일을 읽는 값(`report.font_path`, `report.font_index`. 글꼴 경로는 `.env` `REPORT_FONT_DIRS`로도 제한된다). 부록 A의 "화면 편집" 열에 표시했다.
+- **범위는 운영에서 안전한 값으로 좁혔다**(보안 점검): 예) `auth.lock_minutes` 5~1,440(1분 잠금은 무차별 대입 방어가 안 된다), `parse.clock_skew_warn_sec` 0~3,600, `detect.regex_timeout_ms` 10~1,000, `detect.regex_timeout_max_per_run` 1~20, `system.heartbeat_stale_sec` 20~600(가장 긴 heartbeat 주기 10초보다 커야 한다), `report.max_live_hours` 2~100,000(진행 중인 현재 시각과 집계 지연 중인 직전 시각은 늘 원본에서 센다), `log.purge_timeout_ms` 10,000~300,000.
+- **함께 맞아야 하는 쌍**(한쪽을 바꿀 때 다른 쪽 현재 값과 비교, 어기면 400):
+
+| 작은 쪽 | 큰 쪽 | 조건 |
+|---|---|---|
+| `auth.password_min_length` | `auth.password_max_length` | 작은 쪽 ≤ 큰 쪽 |
+| `auth.session_idle_min`(분) | `auth.session_absolute_hours`(시간) | 작은 쪽 ≤ 큰 쪽 × 60 |
+| `ui.session_refresh_sec`(초) | `auth.session_idle_min`(분) | 작은 쪽 **<** 큰 쪽 × 60 (세션 확인 주기가 미사용 만료보다 짧아야 한다) |
+| `report.preview_max_concurrent` | `report.max_concurrent` | 작은 쪽 ≤ 큰 쪽 |
+| `dashboard.refresh_min_sec` | `dashboard.refresh_sec` | 작은 쪽 ≤ 큰 쪽 |
+| `collect.heartbeat_sec` / `parse.heartbeat_sec` | `collect.heartbeat_stale_sec` / `parse.heartbeat_stale_sec` | 신호 주기 ≤ 비정상 판정 기준(아니면 늘 비정상) |
+| `detect.default_window_sec` | `detect.time_window_max_sec` | 작은 쪽 ≤ 큰 쪽 |
+
+- **13이 하는 보정**: 정수 설정이 실수(`5.0`)로 저장돼 같은 값을 다시 저장할 수 없던 값을 정수로 바꾸고, **범위 밖에 남은 정수 값은 범위 안으로** 맞춘다(알림 `NOTICE`, 값은 `least(greatest(...))`로 한계값). 시험이나 직접 수정이 남긴 값이 계속 쓰이지 않게 한다. 예전 기본값 `log.purge_timeout_ms` 600000은 300000으로 맞춘다.
+- **변경 기록**: 값이 바뀌면 `updated_by`, `updated_at`을 채우고 `admin_audit_log`에 이전·이후 값을 남긴다(메뉴 `시스템 설정`, `설정 key: 이전 → 이후`). 같은 값이면 아무 일도 하지 않는다.
+- **반영 시점**: 값을 바꾸면 그 프로세스의 캐시는 바로 비우고(`settings.clear_cache()`), 다른 프로세스(수집기·파서·탐지기·다른 웹)는 `SETTINGS_CACHE_SEC`(60초) 안에 반영한다. 응답과 목록에 `applied_within_sec`(60)를 담아 화면이 안내한다. **`.env` 값(환경변수)은 화면에서 바꿀 수 없다**(0.3 원칙, 재시작이 필요).
+- **ADMIN만** 목록을 읽고 바꾼다. 응답 항목에 예약된 변경이 있으면 `pending`(새 값, 예약자, 예약·적용 시각)이 들어 있다(8.4.2).
+
+### 8.4 로그 보관 기간과 자동 정리 (Q2)
+
+`log.retention_days`(기본 90, 범위 7~3650)보다 오래된 로그를 지운다. 매일 `log.purge_time`(KST, 기본 `03:00`) 이후에.
+
+#### 8.4.1 정리의 구조
+
+**누가 언제 하나**
+
+- **탐지기 프로세스가** 한다. 한 회차(10초)가 끝날 때마다 `retention.start_due()`가 부르는데, 1분에 한 번만 확인하고(`CHECK_EVERY_SEC` 60) 정리는 **별도 스레드**(`log-purge`)에서 한다. 정리가 오래 걸려도 탐지 회차를 막지 않는다. 자기 연결을 쓰고 예외를 내지 않는다(로그에는 오류 **분류만** 남긴다).
+- **오늘 해야 하는가**(`_due`): 오늘(KST) `log.purge_time`이 지났고, **오늘 아직 다 끝내지 못했고**(`parse_cursor` `log_purge` = 마지막으로 **다 끝낸** 날 `yyyymmdd`), 시도 간격·횟수 안이어야 한다. 시도는 `parse_cursor` `log_purge_try`(`yyyymmdd × 100 + 횟수`, 갱신 시각 = 마지막 시도)에 **시작 전에** 기록한다.
+- **재시도**: 덜 끝나면(잠금 대기 초과 등으로 건너뛴 대상이 있으면) `log.purge_retry_min`(10분) 뒤 다시, **하루 최대 `log.purge_max_attempts`(6)번**. 횟수를 다 쓰면 다음 날. 이전 설계(실행 전에 오늘을 완료로 표시)와 달리 **완료 기준**이라 일부만 끝난 날은 다시 한다.
+- **중복 방지**: 세션 advisory lock `log.purge_lock_key`(5200719). 다른 프로세스나 CLI가 정리 중이면 건너뛴다.
+- **13 적용 전**: 정리 함수가 없으면 아무것도 하지 않는다.
+
+**기준 시각(`cutoff`)**: `now() − max(log.retention_days, 7일) − 1분`을 **DB의 `now()`로** 계산한다(파이썬 시계로 계산하면 트랜잭션 시작 시각보다 늦어 DB 검사에 걸린다. 1분은 그 여유).
+
+**무엇을 지우나**
+
+| 대상 | 동작 |
+|---|---|
+| `raw_log`(`received_at`), `normalized_event`(`event_time`), `parse_result`(`created_at`)의 **월 파티션** | 파티션 범위의 끝이 `cutoff` 이전이면 **파티션 통째로 `DROP`**(행 삭제보다 빠르고 공간이 바로 돌아온다) |
+| 위 테이블의 **DEFAULT 파티션** | 지우지 않고 `cutoff` 이전 행만 **배치로 `DELETE`**(한 트랜잭션에 `log.purge_batch_rows`(10,000)행까지, 지운 행이 배치보다 적을 때까지 반복) |
+| `stat_event_hourly`, `stat_raw_hourly`, `stat_hour_state`(6장 시간별 집계) | `cutoff`가 속한 달의 시작(UTC) **이전** 행을 삭제(`dashboard.purge_stats`) |
+| **지우지 않는 것** | `threat_event`, `alert`, `alert_history`, `severity_override`, `report`, `admin_audit_log`, `login_history` |
+
+- `threat_event_link`는 `normalized_event`를 FK로 참조하지 않으므로(애플리케이션 보장, 04) 파티션 DROP을 막지 않고, **탐지 근거로 남는다**. 원본이 없어진 근거는 위협 상세가 `purged_log_count`(사라진 이벤트 수)로 알려 주고 화면은 "보관 기간 경과로 삭제됨"이라고 보여 준다.
+
+**대상 하나 = 트랜잭션 하나, 잠금 대기 상한**
+
+예전 설계는 함수 하나가 모든 파티션을 한 트랜잭션에서 지웠다. 그러면 부모 테이블의 `AccessExclusiveLock`이 커밋까지 남아 수집·파싱·탐지가 멈춘다. 지금은 DB 함수가 **대상 하나만** 처리하고 앱(`services.retention`)이 호출마다 `lock_timeout`(`log.purge_lock_timeout_ms`, 5,000ms)과 `statement_timeout`(`log.purge_timeout_ms`, 300,000ms)을 건 뒤 **바로 커밋**한다. 잠금을 못 얻거나 시간이 넘으면 그 대상은 **건너뛰고**(`skipped_partitions`에 기록) 나머지를 계속한다. 건너뛴 대상이 없어야 "완료"다. 결과는 `complete`로 돌려준다.
+
+| DB 함수(소유자 권한 `SECURITY DEFINER`) | 하는 일 |
+|---|---|
+| `purge_check_cutoff(cutoff)` | **cutoff 하한 검사.** `now() − max(7, log.retention_days)일`보다 최근이면 예외. 아래 함수가 모두 먼저 부른다 |
+| `purge_targets(cutoff)` | 지울 대상 목록(읽기만): 파티션과 행 수, DEFAULT는 cutoff 이전 행 수 |
+| `purge_drop_partition(part, cutoff)` | 파티션 하나를 다시 검증(세 로그 테이블의 월 파티션이고 범위 전체가 cutoff 이전)하고 `DROP`. 지운 행 수를 돌려준다 |
+| `purge_default_batch(parent, cutoff, batch)` | DEFAULT 파티션에서 cutoff 이전 행을 batch행까지 `DELETE`(`ctid`로). 인수를 검사(부모 3개, batch 1~1,000,000) |
+| `create_month_partition(parent, month)` | **시험용.** 그 달 파티션 생성. 세 테이블, 현재 ±24개월만 |
+
+- **`DETACH PARTITION ... CONCURRENTLY`는 쓰지 않았다.** 이 명령은 트랜잭션 블록이나 함수 안에서 실행할 수 없고 소유자 권한이 필요한데 앱 롤은 소유자가 아니다. 대신 파티션 하나 = 짧은 트랜잭션 하나 + 잠금 대기 상한으로 부모 잠금이 길게 남지 않게 했다.
+- **앱이 cutoff를 잘못 계산해도 DB가 막는다**: 모든 함수가 `purge_check_cutoff`를 부르므로 보관 기간(최소 7일)보다 최근 시각으로는 아무것도 지울 수 없다.
+- **`search_path`와 `public.` 한정**: 함수는 `search_path = pg_catalog, public, pg_temp`로 고정하고 함수가 만들고·지우고·읽는 객체는 모두 `public.`을 붙인다. 처음에는 이름만 써서 `CREATE TABLE`이 **`pg_catalog`에 만들려다 권한 오류**가 났다(`pg_catalog`가 맨 앞이라 이름만 쓰면 그쪽이 대상이 된다. `pg_catalog`를 맨 앞에 두는 것은 가짜 함수·연산자가 앞에 끼어들지 못하게 하는 안전한 순서다).
+- **`public` 스키마 CREATE 회수(설치 절차)**: `SECURITY DEFINER` 함수 이름 앞에 끼어들 객체를 아무나 `public`에 못 만들게 한다. 스키마 소유자(보통 `postgres`)가 DB마다 한 번 실행한다(8.13). 13은 실행 롤이 소유자일 때만 직접 하고 아니면 안내 `NOTICE`만 남긴다.
+
+**기록과 CLI**
+
+- 정리하면 `admin_audit_log`에 `PURGE`(대상 `log_retention`, 작업자 NULL = 시스템, 요약 `로그 보관 기간 정리: 파티션 N개 삭제[, M개 다음에 다시] (기준 ...)`)를 남긴다. 탐지기 로그에는 `로그 보관 기간 정리: 파티션 N개 삭제, 건너뜀 M, 집계 행 {...}`.
+- **CLI**: `flask --app run purge --dry-run`은 지울 파티션·행 수를 JSON으로 보여 준다(감사 없음). `flask --app run purge`는 지금 정리한다(같은 잠금. 다른 프로세스가 정리 중이면 `다른 프로세스가 정리 중입니다.`).
+- **한계**: 월 단위라서 데이터가 보관 기간보다 **최대 약 한 달 더 남는다**(월 전체가 기준 이전이어야 DROP. DEFAULT 파티션만 행 단위).
+
+#### 8.4.2 보관 기간 단축은 유예 뒤 적용한다 (Q6 a)
+
+정리는 되돌릴 수 없다. 보관 기간을 줄이는 것은 "증거를 빨리 지우는" 일이므로(공격자가 흔적을 지우려 할 수 있다) **늘리기와 줄이기를 다르게** 다룬다.
+
+| 변경 | 동작 |
+|---|---|
+| **늘리기**(같은 값 포함) | **바로 적용.** 기다리던 단축 예약이 있으면 **취소**하고 감사 `CANCEL` |
+| **줄이기** | **바로 적용하지 않고 예약.** `log.retention_reduce_delay_days`(기본 7, 범위 1~90)일 뒤 적용 |
+
+- 대상 키: `log.retention_days`와 `log.retention_reduce_delay_days` 자체(유예 일수를 줄여 우회하지 못하게 같은 유예를 쓴다).
+- **예약**은 `setting_pending_change`(설정 키 1행: 새 값, 예약한 관리자, 예약 시각, 적용 시각)에 저장하고 `PUT /api/settings/<key>`가 **202**와 안내(`보관 기간 단축은 N일 뒤(시각) 적용됩니다. 그 전에 취소할 수 있습니다.`)를 돌려준다. 이미 예약이 있으면 **교체**한다(감사에 "기존 예약 교체").
+- **취소**: `DELETE /api/settings/<key>/pending` — **ADMIN 누구나**(예약한 사람이 아니어도). 없으면 404. 감사 `CANCEL`.
+- **적용**: 정리 스레드(`retention.run_due`/`run`)가 정리 전에 `apply_due_changes`로 적용 시각이 지난 예약을 적용한다. 정리 시각이 아니어도 1분마다 확인한다. 적용은 감사 `UPDATE`(요약 `보관 기간 단축 적용 (예약 ...): key 이전 → 이후`)이고 **작업자는 예약한 관리자**(`audit(actor_id=)`)다.
+- **알림**: 예약할 때의 감사 `action`이 `RETENTION_REDUCE`다. 파서의 DB 감시(`selfwatch`, 3.9)가 이를 자체 이벤트 **`siren_retention_reduce`**(AUTH, HIGH, ATT&CK T1070)로 만들고, 13이 시드한 탐지 규칙 **`SIEM 로그 보관 기간 단축`**(CONDITION, HIGH, 억제 0)이 위협·경보로 올린다. **syslog 자체 기록으로는 보내지 않는다**(`selflog=False`. siren 접두 syslog 줄은 위조할 수 있기 때문이다, Q16과 같은 이유). 파서가 켜져 있어야 이벤트가 생긴다.
+- **화면**: 예약된 단축이 있으면 설정 화면에 **주황색 안내**(`보관 기간 N일 → M일 단축 예정 ...`)와 **취소 버튼**이 보인다.
+
+### 8.5 경보 정책 (Q3 a)
+
+위험 등급별로 경보를 언제 만들지(`alert_policy`, 5.6.2)를 설정 화면에서 바꾼다.
+
+- **읽기는 모든 역할**(`GET /api/settings/alert-policy`), **변경은 ADMIN만**(`PUT`). 응답에 `modes`(`IMMEDIATE`/`THRESHOLD`/`NONE`)와 상한(`threshold_count_max`, `threshold_window_max_sec`)이 들어 있다.
+- 본문 `{"content": [{severity, alert_mode, threshold_count?, threshold_window_sec?}]}`에서 **준 등급만** 바꾼다. 검증: 알 수 없거나 중복된 등급 400, 알 수 없는 방식 400. **`THRESHOLD`**는 건수 `1 ~ alert.threshold_count_max`(10,000), 시간 창 `60 ~ alert.threshold_window_max_sec`(86,400초) 정수가 필요하다. 그 밖의 방식은 건수·시간 창을 비운다(NULL).
+- 바뀐 등급만 `UPDATE`하고 `admin_audit_log`에 이전·이후를 남긴다(`경보 정책 HIGH: IMMEDIATE → THRESHOLD`). **새로 만드는 경보에만 적용**된다(이미 있는 경보는 그대로).
+- **탐지 임계값은 여기서 바꾸지 않는다.** `GET /api/settings/thresholds`가 활성 탐지 규칙의 이름·방식·임계·시간 창·등급을 **읽기 전용**으로 요약하고, 화면은 규칙 화면(5장)으로 가는 링크를 둔다. 규칙 변경은 ADMIN이 규칙 화면에서 한다.
+
+### 8.6 화면 설정: 테마와 목록 칼럼 (Q4)
+
+사용자마다 따로 저장한다(`user_preference`, TB_22. 모든 역할이 자기 것만).
+
+| 설정 | 값 | 쓰임 |
+|---|---|---|
+| `theme` | `light` / `dark` / `system`(OS 설정을 따름). 기본 `system` | 전체 화면 색 |
+| `list_columns` | `target_name`, `event_type`, `source_ip`, `user_account`, `severity` 각각 true/false. 기본 모두 표시 | 로그 조회 화면의 **정규화 이벤트** 목록 칼럼(발생 시각은 항상) |
+
+- **API**: `GET/PUT /api/settings/preferences`. 부분 수정: `{"theme": "dark", "list_columns": {"user_account": false}}`. 검증(400): `theme`·`list_columns` 밖의 키, 알 수 없는 테마, 허용 목록 밖의 칼럼(`알 수 없는 칼럼입니다: ...`), 불리언이 아닌 값. DB에는 테마를 `LIGHT`/`DARK`/`SYSTEM`으로 저장한다(13이 CHECK를 `SYSTEM` 포함으로 바꾸고 기본값을 `SYSTEM`으로 한다. 예전 기본값이 `DARK`로 들어간 행은 사용자가 고른 것이 아니므로 처음 한 번만 `SYSTEM`으로 옮긴다).
+- **대시보드 설정과 같은 표를 쓰지만 서로 덮어쓰지 않는다.** 이 API는 `theme`·`list_columns`만, 6장의 대시보드 설정은 `dashboard_period`·`dashboard_widgets`만 고치고(한 문장 UPSERT, JSON은 병합), 서로의 열을 건드리지 않는다(테스트가 "갱신 손실 없음"을 확인).
+- **외부 글꼴을 쓰지 않는다.** 이전 `index.html`은 Google Fonts를 불러왔다(방문자 IP·사용 사실이 외부로 나간다). 링크를 없애고 로컬 글꼴 목록(`font-family`)만 쓴다. 외부 요청이 없다.
+- **칼럼 숨기기는 화면 편의일 뿐이다.** VIEWER에게 가려지는 계정·원문은 서버가 따로 강제한다(3.8.1). 칼럼을 켜도 마스킹된 값이 나오지 않는다.
+- **테마 구현**: `index.css`의 색을 모두 CSS 변수(`--bg`, `--surface`, `--text` 등)로 바꿨다. 기본(다크) 값은 `:root`, `:root[data-theme="light"]`, `system`이면 `@media (prefers-color-scheme: light)`에서 라이트 값을 덮는다. **첫 화면 깜빡임 방지**: `index.html`의 인라인 스크립트가 React가 뜨기 전에 `localStorage`의 `theme`을 `<html data-theme>`에 적용한다. **허용 목록(`light`/`dark`/`system`) 밖의 값이면 `system`**을 쓴다(저장소 값을 그대로 속성에 넣지 않는다). `applyTheme()`도 같다. 로그인 뒤 `App.jsx`가 서버의 설정을 받아 `applyTheme()`으로 적용하고 `localStorage`에도 저장해 다음 접속의 첫 화면에 쓴다(로그아웃하면 비워 다음 사용자 것을 다시 받는다).
+
+### 8.7 시스템 상태·버전·저장 공간 (Q5)
+
+#### 상태와 버전 `GET /api/system/status` (모든 역할)
+
+- `service_status`의 모든 행(수집기·파서·탐지기·...)을 돌려준다. 항목: `service_code`, `name`, `status`, `version`, `message`, `last_heartbeat_at`, `stale`, `healthy`. **`message`는 ADMIN에게만**(수집 포트·오류 분류 같은 내부 정보)이고 그 밖의 역할에는 `null`이다. 탐지기가 `service_status`에 쓰는 오류 메시지는 **오류 분류(예외 클래스 이름)만** 담는다(경로·쿼리 같은 내용을 싣지 않는다).
+- **비정상 판정**: 마지막 heartbeat가 `system.heartbeat_stale_sec`(기본 30초, 범위 10~600)보다 오래됐거나 상태가 `UP`이 아니면 `healthy: false`다. 프로세스가 죽어도 마지막 신호의 나이로 알 수 있다.
+- 웹과 DB는 이 요청이 곧 확인이므로 항상 `UP`으로 덧붙인다(`WEB`, `DATABASE`).
+- **버전**은 `backend/VERSION` 파일(`0.122`)을 한 번 읽어 둔다(없으면 `unknown`). 응답 `version`, 웹 항목의 `version`.
+- 화면은 30초마다 불러 새로 고친다(`background`, 세션 비연장). **이 화면이 5장의 한계("탐지기 상태를 화면에 보여 주는 곳이 없다")를 해소한다.** 여전히 탐지기가 죽었을 때 알림을 보내지는 않는다.
+
+#### 저장 공간 `GET /api/system/storage` (ADMIN)
+
+- `database_bytes`(DB 전체 크기), `tables`(큰 테이블 상위 `system.storage_top_limit`(10)개, **파티션은 부모로 합산**), `disk`(경로, 전체·사용·여유 바이트), `note`.
+- 디스크 경로는 `.env`의 **`STORAGE_PATH`**(비우면 `/`)다. 앱 롤은 PostgreSQL의 `data_directory`를 읽을 권한이 없어서 데이터 디렉터리를 직접 못 보므로 설정으로 가리키게 했다. **DB가 웹과 같은 호스트일 때만 의미가 있다**(`note`).
+
+### 8.8 이력: 관리자 작업 이력, 로그인 이력
+
+ADMIN만. 둘 다 **기간(`from`, `to`) 필수**이고 3장 로그 조회와 같은 규칙(최대 `ui.raw_search_max_days`일, 순서 오류는 400)이다. 권한을 기간 검증보다 먼저 검사한다(fail-closed). `page × size ≤ 1,000,000`, 쿼리 시간 상한(`limit_time`).
+
+- `GET /api/system/audit-log?from=&to=&actor=&menu=&page=&size=`: `admin_audit_log`를 최신순으로. 항목: `audit_id`, `created_at`, `actor`(로그인 ID, NULL이면 시스템 자동), `menu`, `action`, `target`(`테이블:ID`), `summary`, `client_ip`, `before`, `after`. 응답에 `menus`(필터용 메뉴 목록). **"관리자 설정 변경 이력"은 `menu=시스템 설정`으로 거른 것**이다(설정값·경보 정책·보관 기간 정리가 이 메뉴로 남는다).
+- **변경 전·후 값의 안전한 표시**(`_safe_value`): **중첩된 객체와 목록 안쪽까지** 키 이름에 `pass`, `pwd`, `secret`, `token`, `credential`, `hash`, `api_key`(`api-key`), `authorization`, `cookie`, `session`, `private`(대소문자 무시)가 들어 있으면 값을 `***`로 바꾸고, JSON이 `system.audit_value_max_chars`(2,000글자)를 넘으면 `{"_truncated": true, "preview": "..."}`로 자른다.
+- `GET /api/system/login-history?from=&to=&login_id=&result=&page=&size=`: `login_history`. 항목: `history_id`, `created_at`, `login_id`, `login_id_masked`, `result`(`SUCCESS`/`FAIL`/`LOCKED`/`LOGOUT`/`EXPIRED`, 아니면 400), `fail_reason`, `client_ip`(없으면 `null`). **없는 계정으로 실패한 행(`FAIL`, 알려진 계정이 아님)의 입력 아이디는 앞 2글자 + `***`로 가리고 `login_id_masked: true`**다. 아이디 칸에 잘못 친 비밀번호가 들어 있을 수 있기 때문이다(3.8.1과 같은 이유).
+
+### 8.9 API 명세
+
+모든 경로는 `/api` 아래이고 로그인이 필요하다. 오류는 `{"error": 문장}`. 변경 요청은 JSON 본문(1.4)이다.
+
+| 메서드·경로 | 권한 | 설명 |
+|---|---|---|
+| GET `/settings` | **ADMIN** | 모든 설정과 메타데이터(`key`, `value`, `description`, `value_type`, `min_value`, `max_value`, `enum_values`, `editable`, `category`, `updated_by`, `updated_at`), `applied_within_sec` |
+| PUT `/settings/<key>` | **ADMIN** | 설정 하나 변경 `{"value": ...}`. 응답 `{setting, applied_within_sec}`(200). **보관 기간(`log.retention_days`, `log.retention_reduce_delay_days`) 단축은 202**와 `{setting, pending, message, ...}`(예약) |
+| DELETE `/settings/<key>/pending` | **ADMIN**(누구나) | 단축 예약 취소(본문 없음). 없으면 404 |
+| GET `/settings/alert-policy` | 로그인 | 경보 정책 5행과 상한 |
+| PUT `/settings/alert-policy` | **ADMIN** | 경보 정책 변경(준 등급만) |
+| GET `/settings/thresholds` | 로그인 | 활성 탐지 규칙의 임계값 요약(읽기 전용) |
+| GET·PUT `/settings/preferences` | 로그인(자기 것만) | 테마·목록 칼럼 |
+| GET `/system/status` | 로그인 | 서비스 상태·버전 |
+| GET `/system/storage` | **ADMIN** | DB·테이블·디스크 |
+| GET `/system/audit-log` | **ADMIN** | 관리자 작업 이력 |
+| GET `/system/login-history` | **ADMIN** | 로그인 이력 |
+| CLI `flask --app run purge [--dry-run]` | 서버에서 직접 | 보관 기간 정리 |
+
+상태코드: 200, **202(단축 예약됨)**, 400(검증·쌍 검사 실패, 읽기 전용 키, 기간 오류), 401(로그인 안 함), 403(`관리자(ADMIN)만 변경할 수 있습니다.`), 404(없는 설정·형식이 틀린 키·예약 없음), 415(JSON 아님).
+
+### 8.10 권한
+
+| 기능 | ADMIN | ANALYST | VIEWER |
+|---|---|---|---|
+| 설정값 조회·변경(고급 표, 로그 관리) | O | X | X |
+| 경보 정책 조회·임계값 요약 | O | O | O |
+| 경보 정책 변경 | O | X | X |
+| 내 화면 설정(테마·칼럼) | O | O | O |
+| 시스템 상태·버전 | O | O | O |
+| 저장 공간 | O | X | X |
+| 작업 이력·로그인 이력 | O | X | X |
+| 보관 기간 정리(CLI) | 서버에서 직접 | | |
+
+화면은 역할에 따라 섹션을 숨기지만(예: 고급 설정·이력·저장 공간은 ADMIN에게만 표시, 경보 정책은 모두 보이되 비 ADMIN은 읽기 전용) 서버가 최종 검사한다. 시스템 설정은 ADMIN이 아니면 설정값·이력·저장 공간 API가 403이다.
+
+### 8.11 테이블과 기록 규칙
+
+- `system_setting`(TB_25): 키, 값(JSON), 설명, **메타데이터 6열**(8.3), `updated_by`, `updated_at`. 값 변경은 `admin_audit_log`에 남는다(설정 키 하나당 한 줄).
+- `alert_policy`(TB_20): 변경하면 `updated_by`, `updated_at`을 채운다. 변경은 감사에 남는다.
+- `user_preference`(TB_22): `theme`(`LIGHT`/`DARK`/`SYSTEM`), `list_columns`(JSON), 대시보드용 열은 6장.
+- `setting_pending_change`: 보관 기간 단축 예약(설정 키 PK, 새 값, 예약한 관리자, 예약·적용 시각).
+- `parse_cursor`의 `log_purge`(오늘까지 **다 끝낸** KST 날짜 `yyyymmdd`)와 `log_purge_try`(오늘 시도 횟수 `yyyymmdd × 100 + n`).
+- `admin_audit_log`: 설정 변경(`UPDATE`, `system_setting`/`alert_policy`), 단축 예약(`RETENTION_REDUCE`)·예약 취소(`CANCEL`), 정리(`PURGE`, `log_retention`, 작업자 NULL). 모두 INSERT 전용(1.6.4)이다. 예약 적용의 작업자는 예약한 관리자다.
+
+### 8.12 설계 근거
+
+| 결정 | 이유 |
+|---|---|
+| **Q1 c 전용 양식 + 고급 표(메타데이터 검증)** | 자주 바꾸는 항목(보관 기간, 경보 정책, 테마)은 알아보기 쉬운 전용 양식으로, 나머지 전부는 고급 표로 보여 주되 **서버의 메타데이터**(`value_type`·범위·`editable`)를 통과한 키만 바꾸게 한다. 화면 검증은 편의이고 서버가 최종이다. 키마다 안전한 범위를 한 곳(13)에 모아 둔다. ADMIN만, 모든 변경 감사, 60초 안에 반영, `.env`는 화면에서 못 바꾼다 |
+| 읽기 전용 키 | 잠금 키·루프 주기·시간대·내부 대상 이름·글꼴 경로처럼 바꾸면 처리가 깨지거나 파일을 읽게 되는 값은 보여 주되 바꾸지 못하게 한다 |
+| **Q2 탐지기가 하루 한 번 정리, 월 파티션 DROP** | 이미 도는 프로세스에 붙여 새 서비스를 늘리지 않는다. 별도 스레드·자기 연결·잠금·시간 상한·실패해도 계속(탐지 불간섭). 행 `DELETE`보다 파티션 `DROP`이 빠르고 공간이 즉시 돌아온다. 위협·경보·감사·로그인 이력은 **증거와 책임 추적**이라 남긴다. 최소 7일로 실수로 전부 지우는 것을 막는다. 대가: 월 단위라 최대 한 달 더 남는다 |
+| 정리를 `SECURITY DEFINER` 함수로 | 앱 롤에 테이블 소유 권한을 주지 않고, 지울 수 있는 대상을 세 로그 테이블의 파티션으로 못 박는다 |
+| **Q3 a 경보 정책은 설정 화면에서** | 경보를 얼마나 모아 낼지는 운영 정책이라 설정 화면이 맞다. 탐지 임계값은 규칙의 일부이므로 규칙 화면으로 연결만 한다(읽기 전용 요약) |
+| **Q4 테마·목록 칼럼은 사용자별** | 취향은 사용자마다 다르다. 색을 CSS 변수로 바꿔 라이트/다크/시스템을 같은 CSS로 처리한다. 첫 화면 깜빡임은 `localStorage`와 인라인 스크립트로 막는다. 칼럼 숨김은 편의이고 마스킹은 서버 몫 |
+| **Q5 상태·버전은 전 역할, 저장·이력은 ADMIN** | 시스템이 살아 있는지는 누구나 알아야 하지만 DB 크기·테이블·로그인 이력·작업 이력은 운영 정보이므로 ADMIN. 계정 관리 UI는 만들지 않고 CLI를 유지한다(계정 생성은 드물고 사고 위험이 크다) |
+| 작업 이력의 비밀 가림·자르기 | 변경 전/후 값에 비밀번호·토큰 같은 키가 있으면 `***`, 너무 크면 잘라서 이력 화면이 비밀을 새거나 느려지지 않게 |
+| 시험 가능성 | `purge --dry-run`으로 지울 것을 먼저 본다 |
+| **Q6 a 보관 기간 단축은 유예 뒤 적용, 늘리기는 바로** | 증거를 빨리 지우는 변경은 되돌릴 수 없고 공격자가 흔적을 지우는 수단이 될 수 있다. 줄이기를 N일 미룬 동안 누구든 ADMIN이 취소할 수 있게 하고, 예약 자체를 자체 이벤트·위협·경보로 올려 알린다. 늘리기는 안전하므로 바로 적용하고 대기 중인 단축 예약을 취소한다 |
+| 정리를 대상마다 짧은 트랜잭션으로 | 한 트랜잭션에 몰아 지우면 부모 테이블 잠금이 길게 남아 수집·파싱·탐지가 멈춘다. `lock_timeout`을 걸고 못 얻으면 건너뛰고 나중에 다시 한다 |
+| DB에서 cutoff 하한 검사 | 앱이 cutoff를 잘못 계산해도(버그, 변조) DB 함수가 보관 기간(최소 7일)보다 최근으로는 지우지 못하게 한다 |
+| 쌍 검사와 좁은 범위 | 값 하나씩은 범위 안이어도 조합이 나쁠 수 있다(세션 확인 주기 > 미사용 만료 등). 서로 맞아야 하는 값은 함께 검사한다 |
+
+#### 보안·안정성 대응 요약
+
+| 항목 | 문제 | 대응 |
+|---|---|---|
+| 임의 설정 변경 | 범위 밖 값·잘못된 형식·잠금 키 변경으로 처리가 깨짐 | 메타데이터 검증, 읽기 전용 키, 비밀번호 쌍 검사, ADMIN 전용 |
+| 정리의 과한 권한 | 앱 롤이 테이블을 임의로 지움 | `SECURITY DEFINER` 함수(대상 고정, `search_path = pg_catalog, public, pg_temp` + `public.` 한정, `PUBLIC` 회수), `public` 스키마 CREATE 회수 |
+| 실수로 전부 삭제 | 보관 기간을 0·1일로 줌 | 최소 7일(메타데이터 + 코드 + **DB 함수 cutoff 하한 검사**) |
+| 증적 삭제 시도 | 공격자가 보관 기간을 줄여 흔적을 지움 | 단축은 N일 유예 + 취소 가능, 예약이 자체 이벤트·위협·경보(`siren_retention_reduce`) |
+| 정리가 서비스를 멈춤 | 부모 테이블 잠금이 길게 남음 | 대상별 트랜잭션, `lock_timeout` 5초, 못 얻으면 건너뜀 |
+| 상태·이력으로 내부 정보 노출 | `message`의 포트·오류, 이력의 잘못 친 아이디, 중첩 값의 비밀 | `message` ADMIN 전용·오류 분류만, 입력 아이디 가림, `_safe_value`가 목록·중첩 안쪽까지 가림 |
+| 외부 요청 | 외부 글꼴 로드로 방문 정보 유출 | Google Fonts 제거, 로컬 글꼴 |
+| 정리가 탐지를 막음 | 정리가 오래 걸리거나 실패 | 별도 스레드, 자기 연결, 300초 상한, 실패해도 계속, 완료 기준 재시도(10분 간격, 하루 6번) |
+| 중복 정리 | 탐지기·CLI가 동시에 정리 | 세션 advisory lock |
+| 이력 화면의 비밀 노출 | 감사 값에 토큰·비밀번호 | 키 이름 규칙으로 `***`, 길이 상한 |
+| 정보 노출 | 저장 공간·이력을 비 ADMIN이 봄 | ADMIN 전용, 기간 검증보다 권한을 먼저 |
+| 화면 설정 주입 | 임의 키·값 | 칼럼 허용 목록, 테마 3가지, 불리언만 |
+
+### 8.13 운영
+
+- **`public` 스키마 CREATE 회수(설치 절차, DB마다 한 번)**: `SECURITY DEFINER` 함수 이름 앞에 끼어들 객체를 아무나 만들지 못하게 한다. 스키마 소유자(보통 `postgres`)가 실행한다. 개발 VM의 두 DB(운영용·시험용)에 실행했다.
+
+```
+user@vm:~$ sudo -u postgres psql -d siren_db -c "REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CREATE ON SCHEMA public TO siren_db;"
+```
+
+  13을 소유자가 아닌 롤로 실행하면 `public 스키마 CREATE 권한 회수는 스키마 소유자가 해야 합니다` `NOTICE`만 남기고 넘어간다(위 명령을 따로 실행). 여러 번 실행해도 안전하다.
+- **DB 적용**: `./init_db.sh siren_db 13 99`. 13은 01~12 다음, 99 앞에서 실행한다. 정리 함수의 `EXECUTE` 권한을 앱 롤에 주려고 psql 변수 `app_role`이 필요하다(`init_db.sh`가 넘긴다. 직접 실행하면 변수를 준다). 여러 번 실행해도 안전하고(메타데이터는 같은 값으로 덮어쓰고 설정 **값**은 건드리지 않음), 새 함수가 생겼으므로 **99를 다시** 실행한다. 전체 목록(`--test` 포함)은 `01 02 04 05 06 07 08 09 10 11 12 13 99`다.
+- **탐지기를 새 코드로 재시작**한다. 이후 매일 `log.purge_time`에 정리한다. 재시작 직후 이미 시각이 지났고 오늘 안 했다면 곧 한 번 돌며 `로그 보관 기간 정리: 파티션 N개 삭제`가 로그에 남는다(검증에서는 0개).
+- **처음 적용하기 전에 확인**: `flask --app run purge --dry-run`으로 지울 파티션과 행 수를 본다. 보관 기간(`log.retention_days`)을 줄이면 **N일(기본 7일) 뒤 적용**되고 그 뒤 다음 정리에서 지워진다(8.4.2). 예약 알림 이벤트가 생기려면 파서가 켜져 있어야 한다.
+- **`.env`**: `STORAGE_PATH`(디스크 사용량 경로, 비우면 `/`). 바꾸면 웹을 재시작한다.
+- **버전**: `backend/VERSION`을 릴리스 때 올린다(현재 `0.122`).
+- 설정을 바꾸면 최대 60초 안에 모든 프로세스에 반영된다. 즉시 필요하면 해당 프로세스를 재시작한다.
+
+### 8.14 검증 결과 (개발 VM, 2026-11-30)
+
+- 13을 적용했고 **설정 88개 키 모두에 메타데이터가 있다**(`test_every_key_has_metadata`).
+- 탐지기를 재시작하자 정리가 실행되어 `파티션 0개 삭제`가 로그에 남았다(이 환경에는 보관 기간을 넘은 파티션이 없다). `purge --dry-run`이 동작한다.
+- `tests/test_settings.py` 항목: 모든 키의 메타데이터, 검증 행렬(범위·형식·읽기 전용), 알 수 없는 키·본문, 비밀번호 길이 쌍, ADMIN 전용과 감사, 경보 정책 검증과 역할, 경보 정책이 새 위협에 적용됨, 화면 설정 검증·격리·갱신 손실 없음, 정리 dry-run 후 DROP, CLI dry-run, 최소 보관 7일, 하루 한 번 실행, 상태 stale 판정, 저장 공간 ADMIN 전용, 감사·로그인 이력, 감사 값 가림·자르기.
+- 전체 pytest(2026-11-30): **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**. 실패 1건은 `test_dashboard2.py`의 시험 가정(대시보드 백필이 이제 가장 오래된 원본부터 시작)이 낡은 것이어서 시험을 고친 뒤 대시보드·설정 시험 279 passed로 다시 통과했고, xfail 1건(감사 값의 `pwd` 가림)은 이후 코드를 고쳐 해소했다.
+- 보안 보강(대상별 트랜잭션·잠금 대기 상한, DB cutoff 하한 검사, `search_path` 고정과 `public.` 한정, 쌍 검사·범위 조정, 상태 `message`·이력 아이디·감사 값 가림, 단축 예약과 알림 규칙, 테마 허용 목록, 외부 글꼴 제거)이 모두 반영된 코드 기준이다.
+
+---
+
 ## 부록 A 설정값 목록
 
 원칙은 0.3. "반영"은 값을 바꾼 뒤 적용되는 시점이다(캐시 = `SETTINGS_CACHE_SEC`, 기본 60초, 프로세스마다 따로).
 
 ### A.1 system_setting (DB, 화면에서 변경)
 
-시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`, `10_analysis.sql`, `11_dashboard.sql`, `12_report.sql`.
+13부터 모든 키에 **검증 메타데이터** 열이 있다(보관 기간 단축은 유예 뒤 적용, 8.4.2. 서로 맞아야 하는 키 쌍은 8.3의 표): `value_type`(`int`/`bool`/`string`/`enum`/`time`/`json`), `min_value`·`max_value`, `enum_values`, `editable`, `category`(8.3). **"화면 편집" 열**은 8장의 고급 설정 표에서 바꿀 수 있는지와 범위다(`O`는 ADMIN이 바꿀 수 있고 서버가 범위를 검증, `X`는 읽기 전용). 메타데이터가 없으면 바꿀 수 없다.
 
-| 영역 | 키 | 기본값 | 쓰임 | 반영 |
-|---|---|---|---|---|
-| 인증 | `auth.session_idle_min` | 30 | 유휴 만료(분, 슬라이딩) | 캐시 후 다음 활동부터 |
-| 인증 | `auth.session_absolute_hours` | 12 | 절대 만료(시간). 명세 외 추가 | 캐시 후. 매 요청 직접 검사하므로 기존 세션에도 적용 |
-| 인증 | `auth.lock_fail_count` | 5 | 로그인 연속 실패 허용 횟수. 비밀번호 변경 오입력 한도 겸용 | 캐시 후 |
-| 인증 | `auth.lock_minutes` | 15 | 잠금 시간(분) | 캐시 후(이미 걸린 잠금은 그대로) |
-| 인증 | `auth.password_min_length` | 10 | 비밀번호 최소 길이 | 캐시 후 |
-| 인증 | `auth.password_max_length` | 128 | 비밀번호 최대 길이, 해시 입력 절단 길이 | 캐시 후 |
-| UI | `ui.session_refresh_sec` | 60 | 화면의 `/auth/me` 호출 주기(초) | 화면 새로고침 후 |
-| UI | `ui.alert_poll_sec` | 30 | 경보 건수·수집기 상태 갱신 주기(초) | 화면 새로고침 후 |
-| UI | `ui.notice_redirect_ms` | 1500 | 안내 후 이동 지연(밀리초) | 화면 새로고침 후 |
-| UI | `ui.raw_search_max_days` | 7 | 원본·이벤트·결과 조회 최대 기간(일) | 캐시 후 |
-| 수집 | `collect.syslog_default_port` | 514 | Syslog 대상 포트 기본값(안내용) | 캐시 후 |
-| 수집 | `collect.syslog_job_window_min` | 60 | Syslog 이력 구간(분, 1~1440) | 현재 구간 종료 후 |
-| 수집 | `collect.dedup_window_min` | 10 | 중복 판단 범위(분). 업로드·REST만(Syslog는 적용 안 함) | 캐시 후 |
-| 수집 | `collect.target_refresh_sec` | 10 | 수집기가 대상 목록·REST 일정을 다시 읽는 주기(초) | 캐시 후 |
-| 수집 | `collect.heartbeat_sec` | 10 | 수집기 상태 갱신 주기(초) | 캐시 후 |
-| 수집 | `collect.heartbeat_stale_sec` | 30 | 이 시간 넘게 신호 없으면 "중지"(웹이 판단) | 캐시 후 |
-| 파싱 | `parse.default_timezone` | `"Asia/Seoul"` | 시간대 없는 로그 시각의 시간대(IANA 이름) | 캐시 후 |
-| 파싱 | `parse.clock_skew_warn_sec` | 300 | 발생-수신 시각 차이가 넘으면 `extra.time_skew_sec` 기록하고 `event_time`을 수신 시각으로 바꿈(업로드 제외, `claimed_time`에 원문 시각) | 캐시 후 |
-| 파싱 | `parse.rule_refresh_sec` | 30 | 파서가 규칙을 다시 읽는 주기(초) | 해당 주기 후 |
-| 파싱 | `parse.heartbeat_sec` | 10 | 파서 상태 갱신 주기(초) | 캐시 후 |
-| 파싱 | `parse.regex_timeout_ms` | 100 | 파싱 규칙 정규식 1회 실행 시간 상한(ms). program·match가 넘으면 그 규칙 불일치, 필드 추출이 넘으면 `REGEX_TIMEOUT` 실패 | 파서 기동 때(재시작) |
-| 파싱 | `parse.heartbeat_stale_sec` | 30 | 이 시간 넘게 신호 없으면 "중지" | 캐시 후 |
-| 파싱 | `parse.retry_max_rows` | 10000 | 재파싱 1회 최대 건수 | 캐시 후 |
-| 파싱 | `parse.repeat_expand_max` | 10 | `message repeated N times`를 펼칠 최대 이벤트 수(넘으면 `extra.repeat_truncated`) | 캐시 후 |
-| 파싱 | `parse.self_target_name` | `"SIEM 자체 기록"` | 자체 이벤트용 내부 수집 대상 이름(없으면 파서가 만듦, 화면에서 숨김) | 캐시 후 |
-| 파싱 | `parse.self_watch_lag_sec` | 5 | DB 감시: `created_at`이 이 초 지난 행만 읽음(커밋 순서와 ID 순서 차이로 인한 누락 방지) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.refresh_sec` | 30 | 대시보드 자동 새로 고침 주기(초). `refresh_min_sec`보다 작으면 최소값 사용 | 화면 새로 고침 후 |
-| 대시보드(영역 6) | `dashboard.refresh_min_sec` | 10 | 자동 새로 고침 최소 주기(초) | 화면 새로 고침 후 |
-| 대시보드(영역 6) | `dashboard.stat_backfill_hours` | 9600 | 시간별 집계를 거슬러 올라가 채우는 최대 시간(시간). 기본 400일 = 로그 보관 기간 전체. 가장 오래된 원본보다 앞 시각은 만들지 않는다. 그보다 오래된 시각은 집계 없이 원본에서 셈. 11은 값이 예전 기본값(168)일 때만 9600으로 바꾼다(관리자가 바꾼 값은 유지) | 캐시 후(탐지기 회차마다) |
-| 대시보드(영역 6) | `dashboard.stat_lag_sec` | 120 | 정각이 지나고 이 초가 지난 뒤 직전 시각을 집계(늦게 커밋되는 이벤트 포함) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_timeout_ms` | 5000 | 시간별 집계 쿼리 1건 시간 상한(ms). 넘으면 이번 회차를 건너뛰고 다음에 다시 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_hours_per_tick` | 2 | 탐지기 1회차에 집계하는 최대 시각 수(최신 시각 우선, 백필은 다음 회차에 이어서) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_tick_budget_ms` | 3000 | 탐지기 1회차의 집계 시간 예산(ms). 넘으면 남은 시각은 다음 회차에 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_max_failures` | 3 | 한 시각 집계가 이 횟수만큼 실패하면 더 시도하지 않고 원본에서 셈(ERROR 로그, rebuild로 다시) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_retry_sec` | 60 | 집계 실패 뒤 다시 시도까지 기본 대기(초). 실패할 때마다 2배(`× 2^(실패 횟수 − 1)`) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_dirty_margin_sec` | 600 | 늦게 저장된 이벤트를 찾을 때 워터마크 앞으로 겹쳐 보는 시간(초). 커밋 지연 대비 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.stat_lock_key` | 5200618 | 집계·다시 집계 중복 실행 방지용 advisory lock 키(정수, `detect.advisory_lock_key`와 다르게) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.rebuild_max_days` | 31 | `dashboard-rebuild` 한 번의 최대 범위(일) | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.cache_sec` | 10 | 대시보드 결과 캐시 시간(초). (기간, 계정 가림 여부)별로 프로세스 안에서 공유 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.max_concurrent` | 4 | 대시보드 동시 계산 최대 수(프로세스당). 넘으면 429 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.recent_limit` | 10 | 최근 위협·최근 경보 표시 건수 | 캐시 후 |
-| 대시보드(영역 6) | `dashboard.top_limit` | 5 | 공격 유형·공격 IP 상위 건수 | 캐시 후 |
-| 보고서(영역 7) | `report.font_path` | `"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"` | PDF 보고서 한글 글꼴 파일(TTF·OTF·TTC). **`.env`의 `REPORT_FONT_DIRS` 아래**, 확장자 `.ttf`/`.otf`/`.ttc`, `report.font_max_bytes` 이하여야 한다. 문제가 있으면 PDF 생성이 500(경로는 서버 로그에만) | 캐시 후(요청마다 읽음) |
-| 보고서(영역 7) | `report.font_index` | 1 | `report.font_path`가 TTC(글꼴 모음)일 때 쓸 면 번호. Noto Sans CJK는 1 = 한국어 | 캐시 후 |
-| 보고서(영역 7) | `report.top_limit` | 10 | 보고서 공격 IP 상위 건수 | 캐시 후 |
-| 보고서(영역 7) | `report.max_concurrent` | 2 | 보고서 **생성·다시 내려받기** 동시 최대 수(프로세스당). 사용자당은 1건. 넘으면 429 | 캐시 후 |
-| 보고서(영역 7) | `report.preview_max_concurrent` | 2 | 보고서 **미리 보기** 동시 계산 최대 수(프로세스당, 생성과 별도). 사용자당은 1건. 넘으면 429 | 캐시 후 |
-| 보고서(영역 7) | `report.preview_cache_sec` | 10 | 같은 조건 미리 보기 결과 캐시 시간(초) | 캐시 후 |
-| 보고서(영역 7) | `report.max_live_hours` | 48 | 집계가 없어 원본에서 셀 시간이 이보다 많으면 503("집계가 따라잡는 중"). 미리 보기·생성·다시 내려받기 공통 | 캐시 후 |
-| 보고서(영역 7) | `report.font_max_bytes` | 52428800 | 글꼴 파일 최대 크기(byte, 50MB) | 캐시 후 |
-| 보고서(영역 7) | `report.timeout_ms` | 30000 | 보고서 **1건 전체**(미리 보기·생성·다시 내려받기)의 쿼리 시간 예산(ms). 쿼리마다 남은 시간을 건다. 소진하면 503 | 캐시 후 |
-| 보고서(영역 7) | `report.max_rows` | 1000 | 목록형 항목(수집 대상·공격 유형)의 최대 행 수 | 캐시 후 |
-| 보관(영역 8) | `log.retention_days` | 90 | 원본 로그 보관 기간(일) | (영역 8) |
-| 보관(영역 8) | `log.purge_time` | `"03:00"` | 보관 기간 경과 로그 삭제 시각 | (영역 8) |
-| 분석(영역 4) | `analysis.override_reason_max` | 500 | 위험 등급 재정의 요청 사유 최대 길이(글자). 컬럼 길이(500) 이하여야 함 | 캐시 후 |
-| 분석(영역 4) | `analysis.override_comment_max` | 500 | 재정의 승인·반려 의견 최대 길이(글자). 컬럼 길이(500) 이하 | 캐시 후 |
-| 분석(영역 4) | `analysis.related_window_hours` | 24 | 연관 이벤트·3줄 요약 맥락을 찾는 위협 전후 범위(시간) | 캐시 후(이미 만든 요약은 그대로) |
-| 분석(영역 4) | `analysis.summary_context_types` | 5 | 3줄 요약 둘째 줄에 적는 이벤트 유형 최대 개수(건수 많은 순) | 캐시 후(이미 만든 요약은 그대로) |
-| 분석(영역 4) | `analysis.summary_timeout_ms` | 500 | 3줄 요약 생성 쿼리 시간 상한(ms). 넘으면 요약 없이 두고 상세를 열 때 다시 시도 | 캐시 후 |
-| 분석(영역 4) | `analysis.summary_scan_max` | 10000 | 요약 맥락 집계가 읽는 연관 이벤트 최대 수(최근순, 닿으면 `이상` 표시) | 캐시 후(이미 만든 요약은 그대로) |
-| 탐지(영역 5) | `detect.default_window_sec` | 300 | 기본 탐지 시간 창. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
-| 탐지(영역 5) | `detect.default_threshold` | 10 | 기본 탐지 임계 횟수. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
-| 탐지(영역 5) | `detect.startup_lookback_min` | 60 | 탐지기가 처음 시작할 때(`parse_cursor`의 `detector` 행이 없을 때) 되짚을 과거 범위(분). 그 뒤에는 쓰지 않음 | 캐시 후, 처음 시작에만 |
-| 탐지(영역 5) | `detect.advisory_lock_key` | 5200517 | 탐지 중복 실행 방지용 advisory lock 키(정수) | 캐시 후 |
-| 탐지(영역 5) | `detect.cursor_lag_sec` | 10 | 만든 지 이 초가 지난 이벤트만 탐지(커밋이 늦은 낮은 번호 누락 방지). 탐지 지연이 이만큼 늘어남 | 캐시 후 |
-| 탐지(영역 5) | `detect.match_max_chars` | 1024 | 조건의 `contains`·`regex`가 검사하는 필드 값 앞부분 길이(글자) | 캐시 후 |
-| 탐지(영역 5) | `detect.heartbeat_sec` | 10 | 탐지기 상태(`DETECTOR`) 갱신 주기(초) | 캐시 후 |
-| 탐지(영역 5) | `detect.time_window_max_sec` | 86400 | 규칙 시간 창 최대(초). 등록·수정 때 검증 | 캐시 후 |
-| 탐지(영역 5) | `detect.suppress_max_sec` | 86400 | 규칙 중복 억제 시간 최대(초) | 캐시 후 |
-| 탐지(영역 5) | `detect.rule_conditions_max` | 20 | 규칙 하나의 조건 최대 개수 | 캐시 후 |
-| 탐지(영역 5) | `detect.in_list_max` | 200 | `in` 연산자 값 목록 최대 개수 | 캐시 후 |
-| 탐지(영역 5) | `detect.regex_max_len` | 256 | 조건 정규식 최대 길이(글자). 등록 때와 실행 때 모두 확인 | 캐시 후 |
-| 탐지(영역 5) | `detect.regex_timeout_ms` | 100 | 조건 정규식 1회 실행 시간 상한(ms). 넘으면 불일치로 처리 | 캐시 후 |
-| 탐지(영역 5) | `detect.regex_timeout_max_per_run` | 3 | 한 실행에서 규칙 하나의 정규식 시간 초과가 이 횟수를 넘으면 그 실행 동안 규칙을 건너뜀 | 캐시 후 |
-| 탐지(영역 5) | `detect.max_threats_per_rule_run` | 50 | 한 실행에서 규칙 하나가 만드는 위협 이벤트·경보 최대 수(넘으면 경고 후 건너뛰고 커서는 지나감) | 캐시 후 |
-| 탐지(영역 5) | `detect.window_scan_max` | 10000 | 조건·예외가 있는 반복 행위 규칙이 그룹 키별로 읽는 시간 창 이벤트 최대 수(닿으면 관측값에 `이상`) | 캐시 후 |
+시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`, `10_analysis.sql`, `11_dashboard.sql`, `12_report.sql`, `13_settings.sql`(검증 메타데이터와 새 설정).
+
+| 영역 | 키 | 기본값 | 쓰임 | 반영 | 화면 편집 |
+|---|---|---|---|---|---|
+| 인증 | `auth.session_idle_min` | 30 | 유휴 만료(분, 슬라이딩) | 캐시 후 다음 활동부터 | O (5 ~ 480) |
+| 인증 | `auth.session_absolute_hours` | 12 | 절대 만료(시간). 명세 외 추가 | 캐시 후. 매 요청 직접 검사하므로 기존 세션에도 적용 | O (1 ~ 72) |
+| 인증 | `auth.lock_fail_count` | 5 | 로그인 연속 실패 허용 횟수. 비밀번호 변경 오입력 한도 겸용 | 캐시 후 | O (3 ~ 20) |
+| 인증 | `auth.lock_minutes` | 15 | 잠금 시간(분) | 캐시 후(이미 걸린 잠금은 그대로) | O (5 ~ 1,440) |
+| 인증 | `auth.password_min_length` | 10 | 비밀번호 최소 길이 | 캐시 후 | O (8 ~ 64) |
+| 인증 | `auth.password_max_length` | 128 | 비밀번호 최대 길이, 해시 입력 절단 길이 | 캐시 후 | O (64 ~ 1,024) |
+| UI | `ui.session_refresh_sec` | 60 | 화면의 `/auth/me` 호출 주기(초) | 화면 새로고침 후 | O (10 ~ 3,600) |
+| UI | `ui.alert_poll_sec` | 30 | 경보 건수·수집기 상태 갱신 주기(초) | 화면 새로고침 후 | O (5 ~ 3,600) |
+| UI | `ui.notice_redirect_ms` | 1500 | 안내 후 이동 지연(밀리초) | 화면 새로고침 후 | O (0 ~ 10,000) |
+| UI | `ui.raw_search_max_days` | 7 | 원본·이벤트·결과 조회 최대 기간(일) | 캐시 후 | O (1 ~ 90) |
+| 수집 | `collect.syslog_default_port` | 514 | Syslog 대상 포트 기본값(안내용) | 캐시 후 | O (1 ~ 65,535) |
+| 수집 | `collect.syslog_job_window_min` | 60 | Syslog 이력 구간(분, 1~1440) | 현재 구간 종료 후 | O (1 ~ 1,440) |
+| 수집 | `collect.dedup_window_min` | 10 | 중복 판단 범위(분). 업로드·REST만(Syslog는 적용 안 함) | 캐시 후 | O (1 ~ 1,440) |
+| 수집 | `collect.target_refresh_sec` | 10 | 수집기가 대상 목록·REST 일정을 다시 읽는 주기(초) | 캐시 후 | O (1 ~ 300) |
+| 수집 | `collect.heartbeat_sec` | 10 | 수집기 상태 갱신 주기(초) | 캐시 후 | X (읽기 전용) |
+| 수집 | `collect.heartbeat_stale_sec` | 30 | 이 시간 넘게 신호 없으면 "중지"(웹이 판단) | 캐시 후 | O (20 ~ 600) |
+| 파싱 | `parse.default_timezone` | `"Asia/Seoul"` | 시간대 없는 로그 시각의 시간대(IANA 이름) | 캐시 후 | X (읽기 전용) |
+| 파싱 | `parse.clock_skew_warn_sec` | 300 | 발생-수신 시각 차이가 넘으면 `extra.time_skew_sec` 기록하고 `event_time`을 수신 시각으로 바꿈(업로드 제외, `claimed_time`에 원문 시각) | 캐시 후 | O (0 ~ 3,600) |
+| 파싱 | `parse.rule_refresh_sec` | 30 | 파서가 규칙을 다시 읽는 주기(초) | 해당 주기 후 | O (1 ~ 3,600) |
+| 파싱 | `parse.heartbeat_sec` | 10 | 파서 상태 갱신 주기(초) | 캐시 후 | X (읽기 전용) |
+| 파싱 | `parse.regex_timeout_ms` | 100 | 파싱 규칙 정규식 1회 실행 시간 상한(ms). program·match가 넘으면 그 규칙 불일치, 필드 추출이 넘으면 `REGEX_TIMEOUT` 실패 | 파서 기동 때(재시작) | O (10 ~ 10,000) |
+| 파싱 | `parse.heartbeat_stale_sec` | 30 | 이 시간 넘게 신호 없으면 "중지" | 캐시 후 | O (20 ~ 600) |
+| 파싱 | `parse.retry_max_rows` | 10000 | 재파싱 1회 최대 건수 | 캐시 후 | O (1 ~ 100,000) |
+| 파싱 | `parse.repeat_expand_max` | 10 | `message repeated N times`를 펼칠 최대 이벤트 수(넘으면 `extra.repeat_truncated`) | 캐시 후 | O (1 ~ 1,000) |
+| 파싱 | `parse.self_target_name` | `"SIEM 자체 기록"` | 자체 이벤트용 내부 수집 대상 이름(없으면 파서가 만듦, 화면에서 숨김) | 캐시 후 | X (읽기 전용) |
+| 파싱 | `parse.self_watch_lag_sec` | 5 | DB 감시: `created_at`이 이 초 지난 행만 읽음(커밋 순서와 ID 순서 차이로 인한 누락 방지) | 캐시 후 | O (0 ~ 600) |
+| 대시보드(영역 6) | `dashboard.refresh_sec` | 30 | 대시보드 자동 새로 고침 주기(초). `refresh_min_sec`보다 작으면 최소값 사용 | 화면 새로 고침 후 | O (10 ~ 3,600) |
+| 대시보드(영역 6) | `dashboard.refresh_min_sec` | 10 | 자동 새로 고침 최소 주기(초) | 화면 새로 고침 후 | O (5 ~ 300) |
+| 대시보드(영역 6) | `dashboard.stat_backfill_hours` | 9600 | 시간별 집계를 거슬러 올라가 채우는 최대 시간(시간). 기본 400일 = 로그 보관 기간 전체. 가장 오래된 원본보다 앞 시각은 만들지 않는다. 그보다 오래된 시각은 집계 없이 원본에서 셈. 11은 값이 예전 기본값(168)일 때만 9600으로 바꾼다(관리자가 바꾼 값은 유지) | 캐시 후(탐지기 회차마다) | O (24 ~ 87,600) |
+| 대시보드(영역 6) | `dashboard.stat_lag_sec` | 120 | 정각이 지나고 이 초가 지난 뒤 직전 시각을 집계(늦게 커밋되는 이벤트 포함) | 캐시 후 | O (0 ~ 3,600) |
+| 대시보드(영역 6) | `dashboard.stat_timeout_ms` | 5000 | 시간별 집계 쿼리 1건 시간 상한(ms). 넘으면 이번 회차를 건너뛰고 다음에 다시 | 캐시 후 | O (100 ~ 600,000) |
+| 대시보드(영역 6) | `dashboard.stat_hours_per_tick` | 2 | 탐지기 1회차에 집계하는 최대 시각 수(최신 시각 우선, 백필은 다음 회차에 이어서) | 캐시 후 | O (1 ~ 100) |
+| 대시보드(영역 6) | `dashboard.stat_tick_budget_ms` | 3000 | 탐지기 1회차의 집계 시간 예산(ms). 넘으면 남은 시각은 다음 회차에 | 캐시 후 | O (100 ~ 60,000) |
+| 대시보드(영역 6) | `dashboard.stat_max_failures` | 3 | 한 시각 집계가 이 횟수만큼 실패하면 더 시도하지 않고 원본에서 셈(ERROR 로그, rebuild로 다시) | 캐시 후 | O (1 ~ 20) |
+| 대시보드(영역 6) | `dashboard.stat_retry_sec` | 60 | 집계 실패 뒤 다시 시도까지 기본 대기(초). 실패할 때마다 2배(`× 2^(실패 횟수 − 1)`) | 캐시 후 | O (1 ~ 86,400) |
+| 대시보드(영역 6) | `dashboard.stat_dirty_margin_sec` | 600 | 늦게 저장된 이벤트를 찾을 때 워터마크 앞으로 겹쳐 보는 시간(초). 커밋 지연 대비 | 캐시 후 | O (0 ~ 86,400) |
+| 대시보드(영역 6) | `dashboard.stat_lock_key` | 5200618 | 집계·다시 집계 중복 실행 방지용 advisory lock 키(정수, `detect.advisory_lock_key`와 다르게) | 캐시 후 | X (읽기 전용) |
+| 대시보드(영역 6) | `dashboard.rebuild_max_days` | 31 | `dashboard-rebuild` 한 번의 최대 범위(일) | 캐시 후 | O (1 ~ 400) |
+| 대시보드(영역 6) | `dashboard.cache_sec` | 10 | 대시보드 결과 캐시 시간(초). (기간, 계정 가림 여부)별로 프로세스 안에서 공유 | 캐시 후 | O (0 ~ 300) |
+| 대시보드(영역 6) | `dashboard.max_concurrent` | 4 | 대시보드 동시 계산 최대 수(프로세스당). 넘으면 429 | 캐시 후 | O (1 ~ 32) |
+| 대시보드(영역 6) | `dashboard.recent_limit` | 10 | 최근 위협·최근 경보 표시 건수 | 캐시 후 | O (1 ~ 100) |
+| 대시보드(영역 6) | `dashboard.top_limit` | 5 | 공격 유형·공격 IP 상위 건수 | 캐시 후 | O (1 ~ 50) |
+| 보고서(영역 7) | `report.font_path` | `"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"` | PDF 보고서 한글 글꼴 파일(TTF·OTF·TTC). **`.env`의 `REPORT_FONT_DIRS` 아래**, 확장자 `.ttf`/`.otf`/`.ttc`, `report.font_max_bytes` 이하여야 한다. 문제가 있으면 PDF 생성이 500(경로는 서버 로그에만) | 캐시 후(요청마다 읽음) | X (읽기 전용) |
+| 보고서(영역 7) | `report.font_index` | 1 | `report.font_path`가 TTC(글꼴 모음)일 때 쓸 면 번호. Noto Sans CJK는 1 = 한국어 | 캐시 후 | X (읽기 전용) |
+| 보고서(영역 7) | `report.top_limit` | 10 | 보고서 공격 IP 상위 건수 | 캐시 후 | O (1 ~ 100) |
+| 보고서(영역 7) | `report.max_concurrent` | 2 | 보고서 **생성·다시 내려받기** 동시 최대 수(프로세스당). 사용자당은 1건. 넘으면 429 | 캐시 후 | O (1 ~ 16) |
+| 보고서(영역 7) | `report.preview_max_concurrent` | 2 | 보고서 **미리 보기** 동시 계산 최대 수(프로세스당, 생성과 별도). 사용자당은 1건. 넘으면 429 | 캐시 후 | O (1 ~ 16) |
+| 보고서(영역 7) | `report.preview_cache_sec` | 10 | 같은 조건 미리 보기 결과 캐시 시간(초) | 캐시 후 | O (0 ~ 300) |
+| 보고서(영역 7) | `report.max_live_hours` | 48 | 집계가 없어 원본에서 셀 시간이 이보다 많으면 503("집계가 따라잡는 중"). 미리 보기·생성·다시 내려받기 공통 | 캐시 후 | O (2 ~ 100,000) |
+| 보고서(영역 7) | `report.font_max_bytes` | 52428800 | 글꼴 파일 최대 크기(byte, 50MB) | 캐시 후 | O (1,048,576 ~ 209,715,200) |
+| 보고서(영역 7) | `report.timeout_ms` | 30000 | 보고서 **1건 전체**(미리 보기·생성·다시 내려받기)의 쿼리 시간 예산(ms). 쿼리마다 남은 시간을 건다. 소진하면 503 | 캐시 후 | O (1,000 ~ 600,000) |
+| 보고서(영역 7) | `report.max_rows` | 1000 | 목록형 항목(수집 대상·공격 유형)의 최대 행 수 | 캐시 후 | O (10 ~ 100,000) |
+| 보관(영역 8) | `log.retention_days` | 90 | 원본 로그 보관 기간(일). 최소 7일(코드로도 보장). 이보다 오래된 월 파티션을 정리가 `DROP`(8.4) | 캐시 후(다음 정리부터) | O (7 ~ 3,650) |
+| 보관(영역 8) | `log.purge_time` | `"03:00"` | 보관 기간 정리를 하루 한 번 시작하는 시각(KST, HH:MM) | 캐시 후 | O (HH:MM) |
+| 보관(영역 8) | `log.purge_lock_key` | 5200719 | 보관 기간 정리 중복 실행 방지용 advisory lock 키(정수, 다른 잠금 키와 다르게) | 캐시 후 | X (읽기 전용) |
+| 보관(영역 8) | `log.purge_timeout_ms` | 300000 | 보관 기간 정리 쿼리 1건 시간 상한(ms). 13은 예전 기본값 600000을 300000으로 맞춘다 | 캐시 후 | O (10,000 ~ 300,000) |
+| 보관(영역 8) | `log.purge_lock_timeout_ms` | 5000 | 정리가 파티션 하나를 지울 때 테이블 잠금 대기 상한(ms). 넘으면 건너뛰고 나중에 다시 | 캐시 후 | O (100 ~ 60,000) |
+| 보관(영역 8) | `log.purge_batch_rows` | 10000 | DEFAULT 파티션에서 한 트랜잭션에 지우는 최대 행 수 | 캐시 후 | O (100 ~ 1,000,000) |
+| 보관(영역 8) | `log.purge_retry_min` | 10 | 정리가 덜 끝났을 때 다시 시도까지 대기(분) | 캐시 후 | O (1 ~ 1,440) |
+| 보관(영역 8) | `log.purge_max_attempts` | 6 | 하루에 정리를 시도하는 최대 횟수(다 못 끝내면 다음 날) | 캐시 후 | O (1 ~ 48) |
+| 보관(영역 8) | `log.retention_reduce_delay_days` | 7 | 보관 기간(과 이 값 자체)을 줄이면 이 일수가 지난 뒤 적용. 그 전에 취소 가능. 늘리기는 바로 | 캐시 후 | O (1 ~ 90) |
+| 경보 정책(영역 8) | `alert.threshold_count_max` | 10000 | 경보 정책 `THRESHOLD`의 건수 최대값 | 캐시 후 | O (1 ~ 1,000,000) |
+| 경보 정책(영역 8) | `alert.threshold_window_max_sec` | 86400 | 경보 정책 `THRESHOLD`의 시간 창 최대값(초) | 캐시 후 | O (60 ~ 604,800) |
+| 시스템(영역 8) | `system.heartbeat_stale_sec` | 30 | 서비스 상태: 마지막 heartbeat가 이 초보다 오래되면 비정상 | 캐시 후 | O (20 ~ 600) |
+| 시스템(영역 8) | `system.storage_top_limit` | 10 | 저장 공간 화면에 보여 줄 큰 테이블 수 | 캐시 후 | O (1 ~ 100) |
+| 시스템(영역 8) | `system.audit_value_max_chars` | 2000 | 관리자 작업 이력의 변경 전/후 값 표시 최대 글자 수(넘으면 잘라서 표시) | 캐시 후 | O (100 ~ 100,000) |
+| 분석(영역 4) | `analysis.override_reason_max` | 500 | 위험 등급 재정의 요청 사유 최대 길이(글자). 컬럼 길이(500) 이하여야 함 | 캐시 후 | O (10 ~ 500) |
+| 분석(영역 4) | `analysis.override_comment_max` | 500 | 재정의 승인·반려 의견 최대 길이(글자). 컬럼 길이(500) 이하 | 캐시 후 | O (10 ~ 500) |
+| 분석(영역 4) | `analysis.related_window_hours` | 24 | 연관 이벤트·3줄 요약 맥락을 찾는 위협 전후 범위(시간) | 캐시 후(이미 만든 요약은 그대로) | O (1 ~ 168) |
+| 분석(영역 4) | `analysis.summary_context_types` | 5 | 3줄 요약 둘째 줄에 적는 이벤트 유형 최대 개수(건수 많은 순) | 캐시 후(이미 만든 요약은 그대로) | O (1 ~ 20) |
+| 분석(영역 4) | `analysis.summary_timeout_ms` | 500 | 3줄 요약 생성 쿼리 시간 상한(ms). 넘으면 요약 없이 두고 상세를 열 때 다시 시도 | 캐시 후 | O (100 ~ 10,000) |
+| 분석(영역 4) | `analysis.summary_scan_max` | 10000 | 요약 맥락 집계가 읽는 연관 이벤트 최대 수(최근순, 닿으면 `이상` 표시) | 캐시 후(이미 만든 요약은 그대로) | O (100 ~ 100,000) |
+| 탐지(영역 5) | `detect.default_window_sec` | 300 | 기본 탐지 시간 창. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 | O (1 ~ 86,400) |
+| 탐지(영역 5) | `detect.default_threshold` | 10 | 기본 탐지 임계 횟수. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 | O (1 ~ 100,000) |
+| 탐지(영역 5) | `detect.startup_lookback_min` | 60 | 탐지기가 처음 시작할 때(`parse_cursor`의 `detector` 행이 없을 때) 되짚을 과거 범위(분). 그 뒤에는 쓰지 않음 | 캐시 후, 처음 시작에만 | X (읽기 전용) |
+| 탐지(영역 5) | `detect.advisory_lock_key` | 5200517 | 탐지 중복 실행 방지용 advisory lock 키(정수) | 캐시 후 | X (읽기 전용) |
+| 탐지(영역 5) | `detect.cursor_lag_sec` | 10 | 만든 지 이 초가 지난 이벤트만 탐지(커밋이 늦은 낮은 번호 누락 방지). 탐지 지연이 이만큼 늘어남 | 캐시 후 | O (0 ~ 600) |
+| 탐지(영역 5) | `detect.match_max_chars` | 1024 | 조건의 `contains`·`regex`가 검사하는 필드 값 앞부분 길이(글자) | 캐시 후 | O (64 ~ 100,000) |
+| 탐지(영역 5) | `detect.heartbeat_sec` | 10 | 탐지기 상태(`DETECTOR`) 갱신 주기(초) | 캐시 후 | X (읽기 전용) |
+| 탐지(영역 5) | `detect.time_window_max_sec` | 86400 | 규칙 시간 창 최대(초). 등록·수정 때 검증 | 캐시 후 | O (60 ~ 604,800) |
+| 탐지(영역 5) | `detect.suppress_max_sec` | 86400 | 규칙 중복 억제 시간 최대(초) | 캐시 후 | O (0 ~ 604,800) |
+| 탐지(영역 5) | `detect.rule_conditions_max` | 20 | 규칙 하나의 조건 최대 개수 | 캐시 후 | O (1 ~ 100) |
+| 탐지(영역 5) | `detect.in_list_max` | 200 | `in` 연산자 값 목록 최대 개수 | 캐시 후 | O (1 ~ 10,000) |
+| 탐지(영역 5) | `detect.regex_max_len` | 256 | 조건 정규식 최대 길이(글자). 등록 때와 실행 때 모두 확인 | 캐시 후 | O (16 ~ 4,096) |
+| 탐지(영역 5) | `detect.regex_timeout_ms` | 100 | 조건 정규식 1회 실행 시간 상한(ms). 넘으면 불일치로 처리 | 캐시 후 | O (10 ~ 1,000) |
+| 탐지(영역 5) | `detect.regex_timeout_max_per_run` | 3 | 한 실행에서 규칙 하나의 정규식 시간 초과가 이 횟수를 넘으면 그 실행 동안 규칙을 건너뜀 | 캐시 후 | O (1 ~ 20) |
+| 탐지(영역 5) | `detect.max_threats_per_rule_run` | 50 | 한 실행에서 규칙 하나가 만드는 위협 이벤트·경보 최대 수(넘으면 경고 후 건너뛰고 커서는 지나감) | 캐시 후 | O (1 ~ 10,000) |
+| 탐지(영역 5) | `detect.window_scan_max` | 10000 | 조건·예외가 있는 반복 행위 규칙이 그룹 키별로 읽는 시간 창 이벤트 최대 수(닿으면 관측값에 `이상`) | 캐시 후 | O (100 ~ 1,000,000) |
 
 ### A.2 환경변수 (`.env`, 기본값은 `config.py`)
 
@@ -2939,6 +3266,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 수집기 | `UPLOAD_POLL_SEC` | `2` | 업로드 대기 작업 확인 주기 |
 | 수집기 | (REST 토큰) | - | 대상의 `api_credential_ref`와 같은 이름의 변수. 예: `COLLECT_TOKEN_FAKE_API=abc123` |
 | 웹(7장) | `REPORT_FONT_DIRS` | `/usr/share/fonts:/usr/local/share/fonts` | PDF 글꼴(`report.font_path`)이 있어도 되는 디렉터리(콜론 구분, 실제 경로 기준). 재시작해야 반영 |
+| 웹(8장) | `STORAGE_PATH` | (빈 값 = `/`) | 저장 공간 화면의 디스크 사용량 경로. 앱 롤은 PostgreSQL `data_directory`를 읽을 권한이 없어서 설정으로 가리킨다. DB가 웹과 같은 호스트일 때만 의미가 있다. 재시작해야 반영 |
 | 파서 | `PARSE_BATCH_SIZE` / `PARSE_POLL_SEC` | `500` / `1` | 한 번에 가져와 처리하는 건수(자체 이벤트 감시도 같은 크기) / 대기 행이 없을 때 다시 확인하는 주기(초) |
 | 파서 | `PARSE_MATCH_MAX_BYTES` | `2048` | 규칙 정규식을 대 보는 본문 앞 글자 수(정규식 비용 상한) |
 | 파서 | `PARSE_MAX_INFLIGHT_RETRY` | `3` | 처리 도중 파서가 종료된 표시가 이 횟수를 넘은 원본은 FAIL(`반복 처리 실패`)로 건너뜀 |
@@ -3018,6 +3346,21 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 보고서 | GET | `/reports` (이력) | ADMIN·ANALYST | 7.6 |
 | 보고서 | GET | `/reports/<id>/download` (저장된 조건으로 다시 생성) | ADMIN·ANALYST | 7.4, 7.6 |
 
+시스템 설정 API(영역 8)는 8장이 다룬다.
+
+| 영역 | 메서드 | 경로 | 권한 | 장 |
+|---|---|---|---|---|
+| 설정 | GET | `/settings` (모든 키와 메타데이터) | ADMIN | 8.3, 8.9 |
+| 설정 | PUT | `/settings/<key>` (보관 기간 단축은 202 예약) | ADMIN | 8.3, 8.4.2 |
+| 설정 | DELETE | `/settings/<key>/pending` (단축 예약 취소) | ADMIN | 8.4.2 |
+| 설정 | GET | `/settings/alert-policy`, `/settings/thresholds` | 로그인 | 8.5 |
+| 설정 | PUT | `/settings/alert-policy` | ADMIN | 8.5 |
+| 설정 | GET, PUT | `/settings/preferences` (테마·목록 칼럼) | 로그인(자기 설정만) | 8.6 |
+| 시스템 | GET | `/system/status` | 로그인 | 8.7 |
+| 시스템 | GET | `/system/storage` | ADMIN | 8.7 |
+| 시스템 | GET | `/system/audit-log`, `/system/login-history` | ADMIN | 8.8 |
+| 시스템 | CLI | `flask --app run purge [--dry-run]` | 서버에서 직접 실행 | 8.4 |
+
 ---
 
 ## 부록 C 알려진 한계
@@ -3071,7 +3414,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 9. **`syslog_generic`이 대부분이다.** 실제 로그 1,884건 중 1,468건이 일반 Syslog다. 새 규칙이 필요한 로그는 프로그램별로 집계해서 찾는다.
 10. **원본 검색은 기간(7일)·건수(1,000건)·시간(5초) 제한 안에서만 동작한다.** `ILIKE`라 대량 기간에는 느리다.
 11. **VIEWER는 원문·사용자명·`extra` 대부분을 볼 수 없다.** 허용 목록 방식이라 새 `extra` 키는 기본 숨김이다. 분석이 필요한 사용자는 ANALYST 이상이어야 한다.
-12. **원본이 보관 기간 경과로 삭제되면** 이벤트 상세의 `raw`가 null이다. `parse_result` 행은 재시도마다 늘어나며 보관 정책은 미구현이다.
+12. **원본이 보관 기간 경과로 삭제되면** 이벤트 상세의 `raw`가 null이다. `parse_result` 행은 재시도마다 늘어난다. 보관 기간이 지난 월 파티션은 8장의 정리가 지운다(8.4).
 13. **패키지 이름 `parser`**는 Python 3.9 이하의 표준 `parser` 모듈과 겹친다(3.10에서 제거). 개발 VM은 3.10이다.
 14. **자체 기록 syslog 사본은 로컬 syslog에 의존한다.** rsyslog가 꺼져 있거나 전송 규칙(2.8.4)이 없으면 외부 보관 사본이 없다(DB 감시 이벤트에는 영향 없음). 큐가 가득 차면 버린다.
 15. **pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행해야 한다**(3.11). 아니면 테스트가 실제 syslog로 보내 오탐 경보를 만든다.
@@ -3091,7 +3434,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 11. **경보 제목은 마스킹하지 않는다.** 만들 때 계정을 넣지 않는 방식이다. 새 규칙을 만들 때 제목 형식이 계정을 담지 않는지 확인해야 한다. 출발지 IP와 호스트명은 VIEWER에게도 보인다.
 12. **시드 규칙 보정(09)은 "시드 그대로"일 때만 적용된다.** 관리자가 규칙을 한 번이라도 고치거나 켜고 끈 적이 있으면 09를 다시 실행해도 바뀌지 않는다(의도한 동작).
 13. **`/dev/detect`는 "준비된" 이벤트만 본다.** `simulate` 직후(10초 안)에는 `processed: 0`이 나올 수 있다(5.7.4). 탐지기가 돌고 있으면 `skipped: true`일 수 있다.
-14. **탐지기 상태(`DETECTOR`)를 화면에 보여 주는 곳이 없다.** DB(`service_status`)에서만 본다. 탐지기가 죽어도 경보가 오지 않는다.
+14. **탐지기가 죽어도 알림은 오지 않는다.** 탐지기 상태(`DETECTOR`)는 8장의 시스템 정보 화면과 `GET /api/system/status`가 보여 주고(마지막 신호가 `system.heartbeat_stale_sec` 30초보다 오래되면 비정상) DB(`service_status`)에서도 볼 수 있지만, 중지를 경보로 연결하지는 않는다.
 15. **탐지기를 여러 개 띄워도 빨라지지 않는다.** advisory lock으로 한 번에 한 곳만 처리한다(중복은 없다).
 16. **테스트**: `tests/test_detect_h2.py`, `test_detect_engine.py`, `test_detect_api.py`. 전달받은 전체 결과는 pytest 584 passed, 2 skipped이고 이 문서를 쓰면서 직접 돌리지는 않았다. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11).
 
@@ -3114,7 +3457,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 ### C.6 통합 대시보드 (6장)
 
 1. **늦게 저장된 과거 이벤트는 대부분 자동으로 반영되지만, 마진 창보다 오래된 것은 놓친다.** 워터마크(`dashboard_dirty`) − `dashboard.stat_dirty_margin_sec`(600초) 이후에 저장된 이벤트만 본다. 탐지기가 오래 꺼져 있던 사이에 저장된 늦은 이벤트, 이전 설계 시절의 옛 집계는 `dashboard-rebuild`(한 번에 최대 31일)로 고친다. `raw_log`는 감지 대상이 아니다(집계 기준이 넣은 시각이라 늦은 행이 생기지 않는다고 보는 것이다).
-2. **집계는 탐지기가 돌 때만 진행되고, 회차당 최대 2시각이라 백필이 느리다.** 집계는 로그 보관 기간 전체(기본 400일, `dashboard.stat_backfill_hours` 9,600시간)를 대상으로 하므로 처음 따라잡는 데 **약 13시간**이 걸린다(10초 회차 × 2시각). 그동안 안 채워진 시각은 대시보드가 원본에서 실시간으로 센다(느리지만 틀리지 않다). 오래된 달은 `dashboard-rebuild`(31일씩)로 먼저 채울 수 있다. 400일보다 오래된 시각, 가장 오래된 원본보다 앞 시각은 집계하지 않는다. 옛 집계 행의 정리는 영역 8의 보관 정책에 붙일 예정이고 지금은 없다.
+2. **집계는 탐지기가 돌 때만 진행되고, 회차당 최대 2시각이라 백필이 느리다.** 집계는 로그 보관 기간 전체(기본 400일, `dashboard.stat_backfill_hours` 9,600시간)를 대상으로 하므로 처음 따라잡는 데 **약 13시간**이 걸린다(10초 회차 × 2시각). 그동안 안 채워진 시각은 대시보드가 원본에서 실시간으로 센다(느리지만 틀리지 않다). 오래된 달은 `dashboard-rebuild`(31일씩)로 먼저 채울 수 있다. 400일보다 오래된 시각, 가장 오래된 원본보다 앞 시각은 집계하지 않는다. 옛 집계 행은 8장의 보관 기간 정리가 지운다.
 3. **한 시각이 3번 실패하면 더 시도하지 않는다.** 그 시각은 계속 원본에서 센다(ERROR 로그). 원인을 고친 뒤 `dashboard-rebuild`로 다시 집계해야 한다. `stat_hour_state.last_error`에 마지막 오류가 남는다.
 4. **조회 쿼리가 무거울 수 있다.** 집계 밖 구간(현재 시각, 안 채워진 시각, 실패한 시각, 1시간 기간 전체)은 원본에서 센다. 쿼리 시간 상한(`LOGS_QUERY_TIMEOUT_MS`)에 걸리면 **503**이다. 결과는 10초(`dashboard.cache_sec`) 캐시되므로 숫자가 최대 그만큼 늦다.
 5. **동시 계산 상한(`dashboard.max_concurrent` 4)과 캐시는 프로세스마다 따로다.** 웹을 여러 프로세스로 띄우면 상한도 프로세스별로 적용되고 캐시도 공유되지 않는다. 상한을 넘으면 429이다(캐시가 맞으면 상한에 걸리지 않는다).
@@ -3144,3 +3487,20 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 11. **이력에는 보관 정책이 없다.** `report` 행은 쌓이기만 한다. `file_path`, `file_size`는 항상 NULL이고 `RUNNING` 상태는 쓰지 않는다.
 12. **VIEWER는 보고서를 전혀 쓸 수 없다**(미리 보기, 이력 포함). 반대로 **ADMIN·ANALYST는 서로가 만든 보고서 이력을 보고 다시 내려받을 수 있다**(개인별 분리 없음. 보고서에는 집계 숫자만 있고, 내려받은 사람이 감사 기록에 남는다).
 13. **테스트**: 전체 pytest **791 passed, 2 skipped, 0 failed**(2026-11-30, 전달받은 결과). 보고서·대시보드 테스트는 156 passed. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11). 화면(`ReportsPage.jsx`)의 동작은 눌러 보며 확인하지 않았다.
+
+### C.8 시스템 설정 (8장)
+
+1. **보관 기간 정리는 월 단위라 데이터가 최대 약 한 달 더 남는다.** 파티션 범위 전체가 `cutoff` 이전이어야 `DROP`된다(DEFAULT 파티션만 행 단위로 지운다). 시간별 집계도 `cutoff`가 속한 달 시작 이전만 지운다.
+2. **정리는 탐지기가 켜져 있을 때만 돈다.** `log.purge_time` 이후 첫 회차에 시작하고 덜 끝나면 10분 간격으로 하루 최대 6번 다시 한다. 못 끝낸 날은 다음 날 이어서 한다. `flask --app run purge`로 직접 할 수 있다. 잠금을 못 얻은 대상은 건너뛰므로 수집·파싱이 매우 바쁘면 완료가 늦어질 수 있다.
+3. **정리는 되돌릴 수 없다.** 줄이기는 N일(기본 7일) 유예 뒤 적용되고 그 사이 취소할 수 있지만, 일단 적용되어 정리되면 영구히 사라진다. `purge --dry-run`으로 먼저 본다. 최소는 7일이고 DB 함수도 그보다 최근 `cutoff`를 거절한다.
+4. **단축 예약의 취소는 ADMIN 누구나 할 수 있다.** 예약한 사람과 다른 관리자가 취소할 수 있으므로 관리자 사이의 신뢰가 전제다(모든 예약·취소는 감사 기록이고 예약은 HIGH 경보). 단축 예약 알림 이벤트(`siren_retention_reduce`)는 파서가 켜져 있어야 생긴다.
+5. **위협·경보·감사 기록은 지우지 않는다.** `threat_event_link`는 남지만 원본이 삭제되면 위협 상세의 관련 로그 원문과 연관 이벤트가 비고 `purged_log_count`로 알려 준다. `report`, `login_history`, `admin_audit_log`는 보관 정책 없이 쌓인다.
+6. **설정값은 프로세스마다 캐시(60초)라서 바꾼 뒤 최대 60초 늦게 반영된다.** 프로세스 시작 때만 읽는 값은 재시작해야 한다. `.env` 값(`STORAGE_PATH`, `REPORT_FONT_DIRS`)은 화면에서 못 바꾼다. 잠금 키·루프 주기·시간대·내부 대상 이름·글꼴 경로는 읽기 전용이다.
+7. **고급 설정은 메타데이터의 범위와 알려진 쌍만 검사한다.** 8.3의 쌍 밖의 값 조합은 검사하지 않는다. 범위 안이어도 운영에 나쁜 값이 가능하다. 모든 변경은 감사에 남는다. 13을 다시 실행하면 범위 밖 값이 범위 안으로 조정된다.
+8. **디스크 사용량은 DB가 웹과 같은 호스트일 때만 의미가 있고** `STORAGE_PATH`를 맞춰야 한다. 앱 롤은 PostgreSQL 데이터 디렉터리를 직접 읽지 못한다.
+9. **상태 화면은 죽음을 알리기만 하고 알림을 보내지 않는다.** heartbeat가 30초 넘게 없으면 비정상으로 보일 뿐이다. `message`는 ADMIN에게만 보인다.
+10. **계정 관리 화면은 없다.** 계정 생성·비활성화는 CLI(1.9)다.
+11. **이력의 비밀 가림은 키 이름 규칙(`pass`, `pwd`, `secret`, `token`, `credential`, `hash`, `api_key`, `authorization`, `cookie`, `session`, `private`)으로만 한다.** 중첩 객체·목록 안쪽까지 보지만 이름에 안 걸리는 비밀 값이 값 안에 들어 있으면 보인다(ADMIN만 보는 화면). 2,000글자를 넘으면 잘린다. 로그인 이력은 알려지지 않은 계정의 실패 아이디만 앞 2글자 + `***`로 가린다.
+12. **`public` 스키마 CREATE 회수는 스키마 소유자가 따로 실행해야 한다**(13은 소유자일 때만 직접 한다). 안 하면 `public`에 임의 객체를 만들 수 있는 롤이 정리 함수 이름 앞에 객체를 끼워 넣을 여지가 남는다(함수의 `search_path` 고정·`public.` 한정이 1차 방어다).
+13. **테마 라이트·시스템은 CSS 변수로 구현되어 있어 새 화면이 색을 하드코딩하면 테마가 깨진다.** 외부 글꼴을 쓰지 않으므로 글꼴은 시스템 글꼴이다. 목록 칼럼 설정은 로그 조회의 정규화 이벤트 탭에만 적용된다.
+14. **테스트**: `tests/test_settings.py`, `test_settings2.py`, `test_selfwatch.py`. 전체 pytest **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**(전달받은 결과). pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11). 화면(`SettingsPage.jsx`, 테마)의 동작은 눌러 보며 확인하지 않았다.
