@@ -1,0 +1,14 @@
+# siren install.sh — /var/log/siren 회전
+/var/log/siren/*.log {
+    daily
+    rotate 90
+    maxage 365
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}

@@ -500,6 +500,13 @@ if ss -lntu 2>/dev/null | awk '{print $5}' | grep -Eq '(^|:)514$' && ! systemctl
     warn "다른 프로그램이 514 포트를 쓰고 있습니다 (rsyslog imudp/imtcp?). 수집기가 시작하지 못할 수 있습니다."
 fi
 install -m 0644 -o root -g root "$PREFIX/deploy/rsyslog/90-siren.conf" /etc/rsyslog.d/90-siren.conf
+# 유지보수용 운영 로그 디렉터리: /var/log/siren/<서비스>.log (+ logrotate 90일)
+LOGOWNER=root; id syslog >/dev/null 2>&1 && LOGOWNER=syslog          # Ubuntu rsyslog 는 syslog 사용자로 쓴다
+LOGGROUP=root; getent group adm >/dev/null && LOGGROUP=adm
+install -d -m 0750 -o "$LOGOWNER" -g "$LOGGROUP" /var/log/siren
+install -m 0644 -o root -g root "$PREFIX/deploy/rsyslog/80-siren-files.conf" /etc/rsyslog.d/80-siren-files.conf
+install -m 0644 -o root -g root "$PREFIX/deploy/rsyslog/siren.logrotate" /etc/logrotate.d/siren
+command -v restorecon >/dev/null && restorecon -R /var/log/siren 2>/dev/null || true
 rsyslogd -N1 >/dev/null 2>&1 || warn "rsyslog 설정 검사 실패 (rsyslogd -N1 로 확인)"
 systemctl restart rsyslog
 
@@ -521,6 +528,23 @@ if [[ ${OPEN_FIREWALL:-yes} == yes && $UPGRADE -eq 0 ]]; then
 fi
 
 # ───────────── 13. systemd ─────────────
+
+# SIEM 자체 운영 로그(웹 API 호출 · 오류 · 수집기 · 파서 · 탐지기)는 journald 에 남는다.
+# Rocky 기본값은 메모리 보관(재부팅하면 사라짐)이라 디스크 보관 + 보관 한도를 건다.
+log "운영 로그 보관: journald 디스크 보관 (최대 2GB · 1년)"
+install -d -m 0755 /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/50-siren.conf <<'JEOF'
+# siren install.sh — SIEM 운영 로그(journalctl -u siren-*) 를 재부팅 후에도 보관
+[Journal]
+Storage=persistent
+SystemMaxUse=2G
+MaxRetentionSec=1year
+JEOF
+chmod 0644 /etc/systemd/journald.conf.d/50-siren.conf
+install -d -m 2755 -g systemd-journal /var/log/journal 2>/dev/null || install -d -m 2755 /var/log/journal
+systemctl restart systemd-journald
+journalctl --flush >/dev/null 2>&1 || true
+systemctl restart rsyslog   # journald 저장소가 바뀌면 rsyslog imjournal(Rocky)이 읽기를 멈춘다 → 다시 붙인다
 
 step "서비스 등록 · 시작"
 for u in "${UNITS[@]}" siren-partitions; do
@@ -558,7 +582,17 @@ fail=0
 for u in "${UNITS[@]}" nginx rsyslog; do
     if systemctl is-active -q "$u"; then echo "  [정상] $u"; else echo "  [실패] $u  (journalctl -u $u)"; fail=1; fi
 done
-if curl -fsk --max-time 10 https://127.0.0.1/api/health | grep -q '"ok"'; then
+# 방금 시작한 서비스가 포트를 열 때까지 기다린다 (느린 VM 에서 gunicorn · 수집기 준비 전에 점검하면 실패로 보임)
+for _ in $(seq 1 60); do
+    ss -ltn | grep -q "127.0.0.1:$APP_PORT " && ss -ltn | grep -q ":$SYSLOG_PORT " && break
+    sleep 1
+done
+ok=0
+for _ in $(seq 1 30); do
+    curl -fsk --max-time 5 https://127.0.0.1/api/health | grep -q '"ok"' && { ok=1; break; }
+    sleep 1
+done
+if [[ $ok -eq 1 ]]; then
     echo "  [정상] https://127.0.0.1/api/health"
 else
     echo "  [실패] https://127.0.0.1/api/health"; fail=1
@@ -566,7 +600,7 @@ fi
 token="siren-install-check-$(openssl rand -hex 6)"
 logger -p authpriv.notice -t siren-install "$token"
 found=0
-for _ in $(seq 1 20); do
+for _ in $(seq 1 60); do
     n=$(cd /tmp && app_psql -tA -c "SELECT count(*) FROM raw_log WHERE received_at > now() - interval '10 minutes' AND raw_message LIKE '%$token%'" 2>/dev/null || echo 0)
     [[ "${n// /}" =~ ^[1-9] ]] && { found=1; break; }
     sleep 1

@@ -5,6 +5,7 @@ Wants=network-online.target
 After=network-online.target postgresql.service
 
 [Service]
+SyslogIdentifier=siren-web
 Type=simple
 User=siren
 Group=siren

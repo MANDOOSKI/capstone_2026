@@ -55,6 +55,8 @@ rm -f /etc/nginx/sites-enabled/siren.conf /etc/nginx/sites-available/siren.conf 
       /etc/nginx/snippets/siren-headers.conf /etc/nginx/siren-headers.conf
 if command -v nginx >/dev/null && nginx -t 2>/dev/null; then systemctl reload nginx 2>/dev/null || true; fi
 rm -f /etc/rsyslog.d/90-siren.conf
+rm -f /etc/rsyslog.d/80-siren-files.conf /etc/logrotate.d/siren   # /var/log/siren 의 로그는 남긴다
+rm -f /etc/systemd/journald.conf.d/50-siren.conf && systemctl restart systemd-journald 2>/dev/null || true   # 이미 쌓인 journal 은 남긴다
 systemctl restart rsyslog 2>/dev/null || true
 if command -v semanage >/dev/null; then
     semanage fcontext -d "$PREFIX/app/frontend/dist(/.*)?" 2>/dev/null || true
@@ -93,7 +95,7 @@ SQL
 fi
 
 log "설정 · 데이터 · 사용자 제거"
-rm -rf "$ETC" "$VAR" "$BACKUP"
+rm -rf "$ETC" "$VAR" /var/log/siren "$BACKUP"
 id siren >/dev/null 2>&1 && userdel siren 2>/dev/null || true
 getent group siren >/dev/null && groupdel siren 2>/dev/null || true
 log "완료. OS 패키지(PostgreSQL · nginx 등)와 방화벽 규칙은 그대로입니다."
