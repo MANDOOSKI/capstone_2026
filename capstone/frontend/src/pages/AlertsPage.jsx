@@ -133,7 +133,8 @@ export default function AlertsPage() {
                     <td><span className={`b ${sev(a.severity).cls}`}>{sev(a.severity).label}</span></td>
                     <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
                       <div>{a.title}</div>
-                      <div className="muted small">규칙: <a href="#rules">{a.rule_name ?? '-'}</a></div>
+                      <div className="muted small">규칙: <a href="#rules">{a.rule_name ?? '-'}</a>
+                        {a.threat_id != null && <> · 위협: <a href={`#analysis?threat=${a.threat_id}`}>{a.threat_no}</a></>}</div>
                     </td>
                     <td><span className={`b ${st.cls}`}>{st.label}</span></td>
                     <td>{a.is_false_positive && <span className="b info">오탐</span>}</td>

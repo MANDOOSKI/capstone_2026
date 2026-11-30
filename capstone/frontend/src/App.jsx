@@ -34,7 +34,8 @@ const MENU = [
   ['settings', '시스템 설정'],
 ]
 
-const currentPage = () => location.hash.slice(1) || 'dashboard'
+// #analysis?threat=5 처럼 쿼리가 붙어도 화면 키는 ? 앞까지
+const currentPage = () => location.hash.slice(1).split('?')[0] || 'dashboard'
 const ROLES = { ADMIN: '관리자', ANALYST: '분석가', VIEWER: '조회자' }
 
 function mmss(ms) {

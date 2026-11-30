@@ -109,7 +109,7 @@ CREATE INDEX ix_alert_severity ON alert (severity, created_at DESC);
 CREATE TABLE alert_history (
     history_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     alert_id   BIGINT        NOT NULL REFERENCES alert (alert_id),
-    action     VARCHAR(20)   NOT NULL,              -- STATUS/FALSE_POSITIVE/ASSIGN/COMMENT
+    action     VARCHAR(20)   NOT NULL,              -- STATUS/FALSE_POSITIVE/ASSIGN/COMMENT/SEVERITY(영역 4)
     from_value VARCHAR(50),
     to_value   VARCHAR(50),
     comment    VARCHAR(1000),

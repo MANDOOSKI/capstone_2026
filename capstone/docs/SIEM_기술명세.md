@@ -4,7 +4,7 @@
 
 > 기준: 실제 코드(브랜치별 최신). 설계 결정(Q 번호)과 코드가 다르면 코드를 기준으로 썼다.
 > 경로는 `capstone/` 기준이다. 예: `backend/services/auth.py`
-> 영역이 늘면 이 파일에 장을 추가한다(5장 탐지·경보는 있다. 4장 분석·위험등급과 영역 8의 시스템 설정 등은 아직 장이 없다).
+> 영역이 늘면 이 파일에 장을 추가한다(4장 분석·위험 등급, 5장 탐지·경보는 있다. 영역 8의 시스템 설정 등은 아직 장이 없다).
 
 ---
 
@@ -18,11 +18,13 @@
   - 2.1 개요·No 매핑 / 2.2 구성 파일 / 2.3 수집기 구조 / 2.4 API / 2.5 service_status 메시지 / 2.6 테이블·기록 규칙 / 2.8 운영 / 2.9 설계 근거
 - [3장 로그 조회·파싱·정규화](#3장-로그-조회파싱정규화) (No 55–85)
   - 3.1 개요·No 매핑 / 3.2 구성 파일 / 3.3 파서 구조 / 3.4 규칙 적용 방식 / 3.5 이벤트 유형과 기본 규칙 / 3.6 시각 처리 / 3.7 실패와 재파싱 / 3.8 API / 3.9 SIEM 자체 기록 / 3.10 설계 근거 / 3.11 운영 / 3.12 검증 결과
+- [4장 로그 분석·위험 등급](#4장-로그-분석위험-등급) (No 86–116)
+  - 4.1 개요·No 매핑 / 4.2 구성 파일 / 4.3 목록과 상세 / 4.4 3줄 요약 / 4.5 연관 이벤트 / 4.6 위험 등급 재정의 / 4.7 API / 4.8 권한과 VIEWER 마스킹 / 4.9 테이블과 기록 규칙 / 4.10 설계 근거 / 4.11 운영 / 4.12 검증 결과
 - [5장 탐지·경보](#5장-탐지경보) (No 117–152)
   - 5.1 개요·No 매핑 / 5.2 구성 파일 / 5.3 탐지기 구조 / 5.4 탐지 규칙 / 5.5 탐지 흐름 / 5.6 위협 이벤트와 경보 / 5.7 API / 5.8 권한과 VIEWER 마스킹 / 5.9 입력 검증과 ReDoS 방어 / 5.10 설계 근거 / 5.11 운영 / 5.12 검증 결과
 - [부록 A 설정값 목록](#부록-a-설정값-목록) / [부록 B API 목록](#부록-b-api-목록) / [부록 C 알려진 한계](#부록-c-알려진-한계)
 
-(2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장 분석·위험등급은 나중에 쓰므로 번호를 비워 둔다.)
+(2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장은 영역 번호 순서에 맞춰 3장과 5장 사이에 있고, 4장의 위협·경보는 5장이 만든다.)
 
 ---
 
@@ -45,7 +47,7 @@ flowchart LR
 
 | 프로세스 | 실행 | 하는 일 | 상태 표시 |
 |---|---|---|---|
-| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수 | `/api/health` |
+| 웹 | `python run.py` (또는 WSGI) | `/api/*`, React 정적 파일, 전역 인증 가드, 업로드 접수, 규칙 관리·경보 처리·분석·위험 등급 재정의 API (4·5장) | `/api/health` |
 | 수집기 | `python -m collector` | Syslog 수신, REST 수집, 업로드 적재 (2장) | `service_status` `COLLECTOR` |
 | 파서 | `python -m parser` | `raw_log`(PENDING) → `normalized_event`, SIEM 자체 이벤트(DB 감시) (3장) | `service_status` `PARSER` |
 | 탐지기 | `python -m detector` | `normalized_event` → 위협 이벤트·경보 (5장). 웹이 아니라 별도 프로세스 | `service_status` `DETECTOR` |
@@ -59,9 +61,10 @@ flowchart LR
 | 1 | 로그인 및 인증 관리 | 1–24 | `admin_user`, `admin_session`, `login_history`, `admin_audit_log`, `system_setting` |
 | 2 | 로그 수집 관리 | 25–54 | `collect_target`, `upload_file`, `collect_job`, `raw_log`, `service_status` |
 | 3 | 로그 조회 및 파싱·정규화 | 55–85 | `parse_rule`, `parse_result`, `event_type`, `normalized_event` |
+| 4 | 로그 분석 및 위험 등급 관리 | 86–116 | `severity_override`, `threat_event`(`flow_summary`), `alert`·`alert_history`(`SEVERITY`) |
 | 5 | 탐지·경보 | 117–152 | `detection_rule`, `threat_event`, `threat_event_link`, `alert`, `alert_history`, `alert_policy`, `parse_cursor` |
 
-탐지·경보(영역 5)는 5장이다. 분석·위험등급(영역 4, 4장)은 아직 쓰지 않았다.
+분석·위험 등급(영역 4)은 4장, 탐지·경보(영역 5)는 5장이다. 4장은 5장이 만든 위협·경보를 읽는다.
 
 ### 0.3 설정 원칙
 
@@ -102,18 +105,19 @@ flowchart LR
 | 07 | `07_collect.sql` | 수집 인덱스, DEFAULT 파티션, `ensure_partitions()`, 수집 설정 | 가능 |
 | 08 | `08_parse.sql` | `parse_rule`, `parse_result`, 이벤트 유형, 기본 규칙, 파싱 설정, `ensure_partitions()` 확장 | 가능 |
 | 09 | `09_detect.sql` | 탐지 보강: 시드 규칙 보정 2건, `detect.*` 설정값 10개 (05, 06, 08 다음) | 가능 |
+| 10 | `10_analysis.sql` | 영역 4: `severity_override`, 인덱스, `analysis.*` 설정값 6개 (01, 05, 06 다음, 99 앞) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
 - 하나라도 실패하면 `--single-transaction`으로 전체 롤백.
 - 롤·DB 이름은 **환경변수 > `backend/.env` > 기본값** 순서: `DB_USER`(앱 롤, 필수), `DB_OWNER`(소유자 롤, 기본 `siren_db`), `DB_TEST_NAME`(`--test`가 만드는 DB, 기본 `siren_test`). 식별자 형식(영문·숫자·밑줄)만 허용한다.
 - `99_grants.sql`은 psql 변수 `app_role`을 받는다. `init_db.sh`가 `DB_USER`를 `-v app_role=...`로 넘긴다. 직접 실행할 때는 변수를 줘야 한다.
-- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다.
+- 새 테이블이나 파티션을 만든 뒤에는 99를 다시 실행한다(10이 만든 `severity_override` 포함).
 - **`ensure_partitions(n)`**: 이번 달부터 n개월 뒤까지 `raw_log`·`normalized_event`·`parse_result`의 월 파티션을 만들고 DEFAULT에 쌓인 해당 월 행을 새 파티션으로 옮긴다. 소유자 롤로 실행하며 PUBLIC의 실행 권한은 회수했고 `search_path`를 고정했다. 정의가 07(2개 테이블)과 08(3개 테이블)에 있으므로 **07 뒤에는 08도 함께** 실행한다. 정기 실행 타이머는 설치 단계에서 붙인다.
 - 파티션 경계는 UTC, 화면 날짜·수집 구간·통계 날짜는 KST다.
 
@@ -143,6 +147,10 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test           
 | 원본·이벤트·파싱 결과 조회 | O | O | O |
 | 파싱 실패 재파싱 | O | O | X |
 | 원문·`normalized_json`·원문 검색(`q`)·사용자 검색(`user`)·규칙 정규식 | O | O | X (마스킹, 3.8.1) |
+| 분석 목록·상세·연관 이벤트(IP 기준) 조회(영역 4) | O | O | O (마스킹, 4.8) |
+| 연관 이벤트(계정 기준) 조회(영역 4) | O | O | X |
+| 위험 등급 재정의 요청·본인 요청 취소(영역 4) | O | O | X |
+| 위험 등급 재정의 승인·반려(요청자 본인 제외, 영역 4) | O | X | X |
 | 탐지 규칙 등록·수정·활성화·삭제(영역 5) | O | X | X |
 | 경보 상태 변경·오탐 지정(영역 5) | O | O | X |
 | 위협 상세의 원문·계정·관측값(영역 5) | O | O | X (마스킹, 5.8) |
@@ -1463,9 +1471,273 @@ user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 08 99
 
 ---
 
+## 4장 로그 분석·위험 등급
+
+기능정의서 2차 No 86–116(영역 4). 탐지(5장)가 만든 위협 이벤트(`threat_event`)를 사람이 분석하는 화면과 API다. 위협의 목록·상세, 3줄 요약, 같은 출발지 IP·계정의 연관 이벤트를 보여 주고, 자동으로 부여된 **위험 등급을 바꾸자는 요청(재정의)**을 받아 다른 ADMIN이 승인·반려한다. 웹(Flask)만 쓰고 새 프로세스는 없다. 번호는 5장보다 앞이지만 5장이 만든 위협·경보를 읽으므로 5장을 먼저 읽는 편이 쉽다.
+
+> 이 장은 `feature/analysis` 브랜치의 커밋하지 않은 변경 상태를 읽고 썼다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
+> 개발 VM에서 확인한 것(2026-11-30): pytest 626 passed, 2 skipped(전체, 전달받은 결과)와 e2e 1회(4.12). 화면을 눌러 보는 시험은 따로 하지 않았다.
+
+### 4.1 개요와 기능정의서 매핑
+
+| 기능정의서 No | 기능 | 구현 위치 |
+|---|---|---|
+| 92–94 | 연관 이벤트(같은 출발지 IP, 같은 계정) 조회 | `GET /api/analysis/threats/<id>/related` |
+| 95–96 | 위협의 3줄 요약(누가·무엇을·언제 / 맥락 / 판정) | `services/summary.py`, 상세 응답의 `summary` |
+| 97–111 | 위험 등급 재정의: 요청, 승인, 반려, 취소, 이력 | `/api/analysis/overrides*`, `services/analysis.py` |
+| 112–116 | 분석 결과 목록(기간, 로그 유형, 위험 등급 검색) | `GET /api/analysis/threats` |
+
+86–91은 코드에 번호 표기가 없다. 목록·상세 화면의 기본 조회에 해당하는 것으로 본다(추정).
+
+결정 사항(사용자 승인, 4.10):
+
+- **단위는 `threat_event`다.** `normalized_event.severity`는 건드리지 않는다.
+- **요청은 ANALYST·ADMIN, 승인은 요청자가 아닌 ADMIN**, 요청자는 취소할 수 있다.
+- **승인하면 경보 등급도 바뀐다.** 경보가 없으면 경보 정책(`alert_policy`)에 따라 만든다. 닫힌 경보는 다시 열지 않고 `alert_history`에 `SEVERITY`를 남긴다.
+- **3줄 요약은 템플릿이다.** 외부로 보내지 않는다. 1–2줄은 탐지 때 또는 상세를 처음 볼 때 한 번 만들고 다시 만들지 않는다. **3줄(판정)은 읽을 때마다 지금 값으로 만든다.** VIEWER에게는 계정을 가린 판이 나간다.
+
+### 4.2 구성 파일
+
+#### 백엔드 (`backend/`)
+
+| 파일 | 역할 |
+|---|---|
+| `routes/analysis.py` | `/api/analysis/*` 라우트 (본문이 없으면 `{}`로 본다) |
+| `services/analysis.py` | 목록·상세, 연관 이벤트, 재정의 요청·승인·반려·취소, 승인 반영(`_apply`) |
+| `services/summary.py` | 1–2줄 만들기(`build`), 저장(`fill`), 시간 상한 안에서 안전하게 저장(`fill_safe`), 읽을 때 3줄(판정) 만들기(`verdict`)·합치기(`lines`), 연관 범위(`window`), 계정 가림 판정(`account_masked`, 목록·상세·요약 공용) |
+| `services/threats.py` | `create()`가 끝에 `summary.fill()`을 부른다. 상세·가림 함수(`_masked_group_key`)는 5장과 공용 |
+| `services/alerts.py` | `ACTION_SEVERITY = "SEVERITY"` 추가. 승인 때 경보 생성·이력 기록에 재사용(`create_from_threat`, `_history`). 경보 이력 조회에서 `SEVERITY`의 `comment`를 VIEWER에게 가림 |
+| `database/10_analysis.sql` | `severity_override`(TB_17), 인덱스, 설정값 6개 (여러 번 실행해도 안전) |
+| `database/05_detect_alert.sql` | `alert_history.action` 주석에 `SEVERITY` 추가(컬럼 길이 20이라 스키마 변경 없음) |
+| `database/init_db.sh` | `ALL`에 `10` 추가 |
+| `run.py` | `analysis` Blueprint 등록 |
+| `tests/test_analysis.py`, `test_analysis_security.py`, `test_analysis2.py` | 영역 4 테스트(기능 16, 보안 9, 추가 26). 동시성 시험 포함 |
+
+#### 프론트 (`frontend/src/`)
+
+| 파일 | 역할 |
+|---|---|
+| `pages/AnalysisPage.jsx` | 분석 화면. 아래 4.7.4 |
+| `pages/AlertsPage.jsx` | 경보 행에 위협 번호 링크(`#analysis?threat=<id>`) 추가 |
+| `App.jsx` | `currentPage()`가 `#analysis?threat=5`처럼 쿼리가 붙어도 `?` 앞까지를 화면 키로 쓴다 |
+
+### 4.3 분석 결과 목록과 상세
+
+#### 목록 `GET /api/analysis/threats`
+
+- **기간 필수**: `from`, `to`(KST 날짜). 3장 `/api/logs/events`와 같은 `period()`를 써서 최대 `ui.raw_search_max_days`(7일), 순서 오류는 400. 기준은 **탐지 시각**(`detected_at`)이다.
+- 필터: `log_type`(로그 유형), `severity`(알 수 없는 등급은 400). 최신 탐지순. `page × size ≤ 1,000,000`, `size` 최대 200(5.7.2와 같음).
+- 항목: `threat_id`, `threat_no`, 시각(`detected_at`, `first_event_time`, `last_event_time`), `rule_id`·`rule_name`, `event_type_code`·`event_type_name`, `log_type_code`, `severity`, `event_count`, `source_ip`, `user_account`·`user_masked`, `group_key`·`group_key_masked`, `alert_id`·`alert_no`, `has_pending_override`(대기 중 재정의 요청이 있는지).
+- **이벤트 유형**은 규칙에 유형이 있으면 그것, 규칙에 유형이 없으면(여러 유형 조건) 연결된 이벤트 중 가장 최근 것의 유형이다.
+
+#### 상세 `GET /api/analysis/threats/<id>?logs=N`
+
+5장의 위협 상세(`threats.detail`)에 다음을 더한다. 없으면 404.
+
+- `threat`: 5장의 항목에 목록 항목 필드를 합친다(딥 링크로 바로 열어도 화면이 목록 없이 그릴 수 있게).
+- `summary`: 3줄 요약(문자열 3개의 배열). 요약을 아직 만들지 못했거나(시간 초과 등), VIEWER용이 없으면 `null`(4.4).
+- 상세와 연관 이벤트 쿼리에도 3장과 같은 **시간 상한**(`LOGS_QUERY_TIMEOUT_MS`, `limit_time`)을 건다. 넘으면 400 `검색 시간이 초과되었습니다...`.
+- `overrides`: 이 위협의 재정의 이력(최근순). 항목마다 `can_process`, `can_cancel`(지금 사용자가 처리·취소할 수 있는지, 화면이 버튼을 그리는 용도이고 서버가 다시 검사한다).
+- 원문·계정·관측값의 마스킹은 5.8과 같다.
+
+### 4.4 3줄 요약
+
+위협 하나를 세 줄로 설명한다. 외부 서비스로 보내지 않는 **고정 템플릿**이다. 나중에 LLM을 붙일 수 있게 `summary.py` 한 곳에 모았다(지금은 쓰지 않음).
+
+| 줄 | 내용 | 예 |
+|---|---|---|
+| 1 | 누가·무엇을·언제 | `출발지 IP 192.0.2.66 · 계정 scan12: 2026-11-30 … ~ … 동안 'SSH 인증 실패' 12건 (계정 12개)` |
+| 2 | 맥락 | `맥락: 전후 24시간 같은 출발지 IP의 다른 이벤트 — 없음` |
+| 3 | 판정(**읽을 때 만듦**) | `판정: 규칙 'SSH 반복 인증 실패' → 위험 등급 CRITICAL, 경보 ALT-0007` |
+
+- **1줄**: 출발지 IP, 계정(없으면 그룹 키), 첫~마지막 이벤트 시각(KST), 이벤트 유형 이름과 `event_count`. 근거 이벤트에 계정·호스트가 여럿이면 `(계정 N개, 호스트 M개)`를 붙인다.
+- **2줄**: 위협의 처음~마지막 시각 **앞뒤로 `analysis.related_window_hours`(24시간)** 범위에서, 같은 출발지 IP(IP가 없으면 같은 계정)의 **다른** 이벤트(이 위협의 근거로 이미 연결된 것은 제외)를 유형별 건수 많은 순으로 `analysis.summary_context_types`(5)개까지 적는다. 출발지 IP도 계정도 없으면 찾지 않는다고 적는다. **집계는 최근 `analysis.summary_scan_max`(10,000)건까지만 읽는다.** 그 수에 닿으면 끝에 `(최근 10000건 이상 중 집계)`를 붙인다.
+- **3줄**: 규칙 이름, **현재** 위험 등급, 경보 번호(없으면 `경보 없음`). 저장하지 않고 **읽을 때마다** 지금 값으로 만든다(`summary.verdict`). 그래서 재정의 승인이나 늦게 생긴 경보가 바로 보인다. 전체판·VIEWER판 모두 같은 3줄이다(계정이 없다).
+- **언제 만드나**: 1–2줄만 저장한다. ① 탐지가 위협을 만들 때(`threats.create` 끝, 같은 트랜잭션) ② 요약이 없는 예전 위협은 상세를 처음 열 때(`analysis.detail`). `flow_summary IS NULL`일 때만 UPDATE하므로 **한 번 만든 1–2줄은 다시 만들지 않는다**(맥락은 그 시점의 사실). 예전에 3줄로 저장된 행도 앞 2줄만 쓴다.
+- **안전하게 만들기(`fill_safe`)**: 요약 때문에 탐지 배치나 상세 조회가 실패하거나 오래 걸리면 안 된다. 그래서 **세이브포인트** 안에서 `statement_timeout`을 `analysis.summary_timeout_ms`(500ms)로 걸고 만들고, 끝나면 이전 값으로 **되돌린다**(세이브포인트를 RELEASE해도 `SET LOCAL` 값이 트랜잭션 끝까지 남기 때문). 실패하면 경고만 남기고 `flow_summary`를 NULL로 둔다. 상세를 열 때 다시 시도하고, 그동안 상세의 `summary`는 `null`이다.
+- **저장 위치**: `threat_event.flow_summary`(줄바꿈으로 이은 **1–2줄**), `summary_generated_at`.
+- **VIEWER용**: 계정 값은 1줄의 "누가"에만 나오므로, 만들 때 그 부분을 `계정(가림)`(또는 `그룹(가림)`)으로 바꾼 1–2줄을 `evidence.summary_viewer`에 **함께 저장**한다. 읽을 때 문자열을 지우는 방식은 계정이 다른 줄에 섞였는지 알 수 없어 쓰지 않았다. **2줄이 계정 기준 맥락**(출발지 IP가 없어 같은 계정으로 찾은 경우)이면 VIEWER판은 통째로 `맥락: 계정 기준 맥락은 분석가 이상만 볼 수 있습니다`로 바꾼다(집계 결과 건수도 계정 정보를 드러내므로). 숨길지는 한 곳의 판정(4.8 `account_masked`)을 쓴다. VIEWER용이 없는 행은 VIEWER에게 `summary: null`이다.
+
+### 4.5 연관 이벤트 `GET /api/analysis/threats/<id>/related`
+
+- 쿼리: `by`(`ip` 기본, 또는 `user`), `size`(기본 50, 최대 200).
+- 범위는 4.4의 2줄과 같다(위협 전후 `analysis.related_window_hours`시간). 위협의 출발지 IP(`by=ip`) 또는 계정(`by=user`)과 같은 이벤트를 최근순으로 돌려준다. 이 위협의 근거 이벤트도 포함한다(2줄의 "다른 이벤트"와 달리 제외하지 않는다).
+- 응답: `{by, from, to, total, size, content}`. 항목: `event_id`, `event_time`, `event_type_code`·`event_type_name`, `severity`(이벤트에 반영된 등급, 없으면 null), `target_id`·`target_name`, `host_name`, `source_ip`, `user_account`.
+- 오류: `by`가 둘이 아니면 400. 위협에 출발지 IP(또는 계정)가 없으면 400. **VIEWER가 `by=user`를 쓰면 403** `사용자 계정 기준 연관 이벤트는 분석가 이상만 볼 수 있습니다`(가린 계정 값을 결과 유무로 추측할 수 없게. 3장 `user` 검색과 같음). VIEWER의 `by=ip` 결과는 5.8의 `mask_event_fields`로 로그인 실패 계열 계정을 가린다.
+
+### 4.6 위험 등급 재정의
+
+위협의 위험 등급(`threat_event.severity`)을 사람이 바꾸는 절차다. 자동 부여 등급은 `original_severity`에 그대로 남는다.
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: 요청 (ANALYST · ADMIN)
+    PENDING --> APPROVED: 승인 (요청자가 아닌 ADMIN)
+    PENDING --> REJECTED: 반려 (요청자가 아닌 ADMIN)
+    PENDING --> CANCELED: 취소 (요청자 본인)
+    APPROVED --> [*]
+    REJECTED --> [*]
+    CANCELED --> [*]
+```
+
+- **요청** `POST /threats/<id>/overrides`: 본문 `{"to_severity", "reason"}`. `reason`은 필수, 앞뒤 공백 제거, `analysis.override_reason_max`(500)자 이하. 현재 등급과 같으면 400. 위협 행을 `FOR UPDATE`로 잠그고 만든다. **위협 1건에 대기 중 요청은 하나**다(부분 유일 인덱스 `ux_override_pending`). 동시에 둘이 들어오면 하나는 409 `이 위협에는 이미 처리 대기 중인 재정의 요청이 있습니다.`. 요청 당시 등급을 `from_severity`에 저장한다.
+- **승인** `POST /overrides/<id>/approve`, **반려** `/reject`: ADMIN만, 본문 `{"comment"}`(선택, `analysis.override_comment_max` 500자 이하). **요청자 본인은 승인·반려할 수 없다**(403 `본인이 요청한 재정의는 승인 · 반려할 수 없습니다.`). 앱 검사에 더해 DB `CHECK (requested_by <> processed_by)`가 막는다. 이미 처리된 요청은 409 `이미 처리된 요청입니다. (현재: ...)`. **승인할 때 위협의 현재 등급이 요청 당시(`from_severity`)와 다르면 409** `요청 뒤 위험 등급이 바뀌었습니다...`(다른 경로로 바뀐 등급을 모르고 덮어쓰지 않게).
+- **취소** `POST /overrides/<id>/cancel`: 요청자 본인만(`processed_by`는 NULL, `processed_at`은 기록). 남의 요청이면 403 `본인이 요청한 재정의만 취소할 수 있습니다.`.
+- 요청·승인·반려·취소는 모두 `admin_audit_log`에 기록한다(메뉴 `로그 분석 · 위험 등급`, 생성·승인·반려·취소).
+- **동시성**: 요청 행(`FOR UPDATE`)을 먼저 잠그고 위협 행, 경보 행을 잠근다. 같은 요청을 두 ADMIN이 동시에 승인하거나, 승인과 취소가 동시에 들어오면 **정확히 하나만 200이고 나머지는 409**다(동시성 시험으로 확인).
+- **요청·취소의 반복에는 횟수 제한이 없다.** 요청과 취소를 계속 반복할 수는 있지만 승인에는 다른 ADMIN이 필요하므로 그 반복이 경보를 쏟아내지는 않는다(C.5).
+
+#### 승인 반영 (`_apply`, 승인과 같은 트랜잭션)
+
+1. `threat_event.severity`를 새 등급으로 바꾼다. `original_severity`는 그대로다.
+2. **연결된 경보가 있으면** 경보의 `severity`를 바꾼다. **상태(`status`)와 오탐 표시는 그대로**다. 처리 완료(`RESOLVED`)인 경보를 다시 열지 않는다.
+3. **경보가 없으면** 새 등급과 경보 정책(`alert_policy`)에 따라 5장과 같은 방법(`create_from_threat`)으로 만든다. 제목은 탐지 엔진과 같은 규칙(`detect._title`, 계정 가림 포함)이다. 정책이 `NONE`이면(INFO 기본) 만들지 않는다. 정책이 `THRESHOLD`면 그 조건을 따른다.
+4. 경보를 바꾸거나 만들었으면 `alert_history`에 `SEVERITY`(이전 등급 → 새 등급, 처리 의견)를 남긴다.
+5. `normalized_event.severity`(이벤트의 검색용 등급)는 **바꾸지 않는다.** 연관 이벤트 목록의 `severity`와 위협의 등급이 다를 수 있다(Q1).
+
+### 4.7 API 명세
+
+모든 경로는 `/api/analysis` 아래이고 로그인이 필요하다. 오류는 `{"error": 문장}`. **POST는 `Content-Type: application/json`이어야 하므로 본문이 필요 없는 요청도 `{}`를 보낸다**(없으면 415, 1.4).
+
+#### 4.7.1 조회
+
+| 메서드·경로 | 권한 | 설명 |
+|---|---|---|
+| GET `/analysis/threats` | 로그인 | 목록. `from`, `to`(필수), `log_type`, `severity`, `page`, `size` (4.3) |
+| GET `/analysis/threats/<id>` | 로그인 | 상세 + `summary` + `overrides`. `logs`(1~100, 기본 3) |
+| GET `/analysis/threats/<id>/related` | 로그인(`by=user`는 ADMIN·ANALYST) | 연관 이벤트 (4.5) |
+| GET `/analysis/overrides` | 로그인 | 재정의 요청 목록. `status`=`PENDING`/`APPROVED`/`REJECTED`/`CANCELED`/`ALL`(기본), `page`, `size`. 알 수 없는 값은 400 |
+
+재정의 항목: `override_id`, `threat_id`, `threat_no`, `from_severity`, `to_severity`, `reason`, `status`, `requested_by`(로그인 ID), `requested_at`, `processed_by`, `processed_at`, `process_comment`, `can_process`, `can_cancel`.
+
+#### 4.7.2 변경
+
+| 메서드·경로 | 권한 | 본문 | 설명 |
+|---|---|---|---|
+| POST `/analysis/threats/<id>/overrides` | ADMIN·ANALYST | `{"to_severity","reason"}` | 요청, 201 |
+| POST `/analysis/overrides/<id>/approve` | ADMIN(요청자 제외) | `{"comment"}` 선택 | 승인 |
+| POST `/analysis/overrides/<id>/reject` | ADMIN(요청자 제외) | `{"comment"}` 선택 | 반려 |
+| POST `/analysis/overrides/<id>/cancel` | 요청자 본인 | `{}` | 취소 |
+
+#### 4.7.3 상태코드 요약
+
+| 코드 | 경우 |
+|---|---|
+| 400 | 알 수 없는 등급·상태·`by`, 현재 등급과 같음, 사유 누락·길이 초과, 기간 오류, 출발지 IP·계정 없음 |
+| 401 | 로그인 안 함(사용자 불명) |
+| 403 | VIEWER의 요청·취소, ADMIN이 아닌 승인·반려, 요청자 본인의 승인·반려, 남의 요청 취소, VIEWER의 `by=user` |
+| 404 | 위협·재정의 요청 없음 |
+| 409 | 이미 대기 중 요청이 있음, 이미 처리된 요청, 승인 때 등급이 요청 당시와 다름 |
+| 415 | POST인데 JSON이 아님 |
+
+검증 문구는 `변경 사유를 입력해 주세요.`, `변경 사유는 500자 이하로 입력해 주세요.`, `처리 의견은 500자 이하로 입력해 주세요.` 형식이다(숫자는 설정값). 화면이 `N자`를 읽어 입력 한도를 맞춘다.
+
+#### 4.7.4 화면 (`AnalysisPage.jsx`)
+
+- **상단 필터**: 기간(기본 최근 7일), 로그 유형, 위험 등급, 조회 버튼.
+- **왼쪽 목록**: 발생 시각, 이벤트, 유형, 위험 등급. 대기 중 재정의가 있으면 `재정의 대기` 배지. 행을 누르면 오른쪽 상세.
+- **오른쪽 상세**: 3줄 요약, 규칙·적용 조건·관측값, 관련 로그 원문(5장과 같은 마스킹), 연관 이벤트(IP 기준 / 계정 기준 전환. VIEWER는 계정 기준이 막힘).
+- **아래**: 위험 등급 재정의 요청 폼(ADMIN·ANALYST만, 사유 글자 수 표시)과 **재정의 요청 이력** 표. `대기 중만 보기`(기본) / `전체` 토글. 행마다 요청자·대상 위협 링크·변경 전후 등급·사유·처리 의견·상태. `can_process`면 승인·반려, `can_cancel`이면 취소 버튼.
+- **딥 링크**: 경보 목록의 위협 번호가 `#analysis?threat=<id>`로 걸려 있어, 누르면 이 화면이 그 위협을 열어 둔 채 나타난다. 이력 표의 위협 번호도 같다.
+- 역할에 따른 숨김은 편의이고, 서버가 최종 검사한다.
+
+### 4.8 권한과 VIEWER 마스킹
+
+| 기능 | ADMIN | ANALYST | VIEWER |
+|---|---|---|---|
+| 목록·상세·연관 이벤트(IP 기준) 조회 | O | O | O (마스킹) |
+| 연관 이벤트(계정 기준) | O | O | X (403) |
+| 재정의 요청 | O | O | X |
+| 재정의 승인·반려 | O (요청자 제외) | X | X |
+| 재정의 취소 | O (본인 요청) | O (본인 요청) | X |
+
+- **둘 이상의 ADMIN으로 운영해야 한다.** ADMIN이 한 명뿐이면 그 ADMIN이 낸 요청은 아무도 승인할 수 없고 취소만 된다. ANALYST가 낸 요청은 그 ADMIN이 승인할 수 있다.
+- **계정 가림 규칙은 한 곳이다**(`summary.account_masked`, 목록·상세·요약 공용, fail-closed). VIEWER에게 계정을 숨기는 경우는 다음 중 **하나라도** 맞을 때다.
+  - 규칙의 이벤트 유형이 없다(NULL, 여러 유형)거나 로그인 실패 계열(`MASK_USER_EVENT_TYPES`)이다.
+  - **연결된 이벤트 중 하나라도** 로그인 실패 계열이다.
+  - 그룹 키를 숨기는 위협이다(5.8의 `mask_group_key` 저장값 또는 현재 규칙 기준).
+- 이 장에서 더해진 것: 목록의 `user_account`(`user_masked`), 상세의 3줄 요약(`summary_viewer`), 연관 이벤트의 사용자 검색 403.
+- **재정의 요청의 자유 입력과 처리자도 VIEWER에게 가린다.** 사유(`reason`)와 처리 의견(`process_comment`)에는 사람이 로그인 ID나 값, 토큰을 적을 수 있고, `requested_by`·`processed_by`는 관리자의 로그인 ID다. VIEWER 응답에서는 다음과 같이 `null`이다: `reason`(`reason_masked: true`), `process_comment`(`comment_masked: true`, 의견이 있을 때), `requested_by`·`processed_by`(`actor_masked: true`). 화면은 `(가림)`으로 보인다. 변경 전후 등급, 상태, 시각은 그대로 보인다.
+- **경보 이력의 `SEVERITY` 행**(`GET /alerts/<id>/history`)의 `comment`(승인 때 처리 의견)도 VIEWER에게는 `null`, `comment_masked: true`다.
+
+### 4.9 테이블과 기록 규칙
+
+#### severity_override (TB_17)
+
+| 컬럼 | 의미 |
+|---|---|
+| `override_id` | PK |
+| `threat_id` | 대상 위협 (FK) |
+| `from_severity`, `to_severity` | 요청 당시 등급, 바꿀 등급. 서로 달라야 함(CHECK) |
+| `reason` | 요청 사유(500자 컬럼, 길이 상한은 설정 `analysis.override_reason_max`) |
+| `status` | `PENDING`/`APPROVED`/`REJECTED`/`CANCELED` |
+| `requested_by`, `requested_at` | 요청자, 시각 |
+| `processed_by`, `processed_at`, `process_comment` | 승인·반려한 ADMIN(취소면 NULL), 시각, 의견(500자 컬럼) |
+
+- `CHECK (requested_by <> processed_by)`: 자기 요청 처리를 DB가 막는다(`processed_by`가 NULL이면 통과).
+- `ux_override_pending`: `status = 'PENDING'`인 행은 위협당 하나(부분 유일 인덱스). `ix_override_threat`, `ix_override_status`는 조회용.
+- 이 테이블은 행을 지우지 않는다(이력). 길이 설정은 컬럼 길이 이하여야 하고 테스트(`test_ddl_length_matches_setting`)가 확인한다.
+
+#### 다른 테이블에 남는 것
+
+- `threat_event`: `severity`(승인 때 변경), `flow_summary`·`summary_generated_at`(요약 1–2줄), `evidence.summary_viewer`(VIEWER용 1–2줄). `original_severity`는 변하지 않는다.
+- `alert`: 승인 때 `severity` 변경 또는 생성. `alert_history`: 액션 `SEVERITY`(`from_value`/`to_value` = 이전·새 등급, `comment` = 처리 의견, 처리자).
+- `admin_audit_log`: 요청·승인·반려·취소(`CREATE`/`APPROVE`/`REJECT`/`CANCEL`, 대상 `severity_override`). 5.6.3과 같이 파서의 DB 감시가 `siren_admin_action` 이벤트로 만든다(3.9).
+
+### 4.10 설계 근거
+
+| 결정 | 이유 |
+|---|---|
+| **Q1 단위는 `threat_event`** | 위험 등급의 원천이 위협 이벤트이고 경보는 그 사본이다. 정규화 이벤트의 `severity`는 탐지 때 "검색용으로 반영한 값"이라 사람이 바꾸는 대상이 아니다. 하나의 위협이 이벤트 수백 건을 묶으므로 이벤트를 하나씩 바꾸게 하지 않는다 |
+| **Q2 요청과 승인을 나눔** | 한 사람이 등급을 낮춰 경보를 가라앉히는 것을 막는다(통제의 분리). 승인은 요청자가 아닌 ADMIN, 앱과 DB `CHECK` 이중. 요청자는 취소할 수 있다. ADMIN 두 명 이상이 운영 전제 |
+| **Q3 승인하면 경보도 바뀐다** | 경보 목록의 등급과 분석 화면의 등급이 다르면 혼란이다. 경보가 없으면 정책대로 만들어 등급 상향이 놓치지 않게 한다. 닫힌 경보는 다시 열지 않는다(처리 기록을 보존). 변경은 `alert_history`에 `SEVERITY`로 남긴다 |
+| **Q4 요약은 템플릿, 외부 전송 없음** | 로그의 IP·계정을 외부 서비스로 보내지 않는다. 결정적이라 같은 입력은 같은 요약이고 테스트가 쉽다. LLM은 나중 선택지로 `summary.py` 한 곳만 바꾸면 된다 |
+| **Q5 1–2줄은 한 번 만들고 다시 만들지 않음, 3줄은 읽을 때 만듦, VIEWER판 분리 저장** | 위협 시점의 사실(누가·무엇을·언제, 맥락)은 그때 값으로 보존한다. 처음에는 3줄 모두 저장했는데 재정의 승인이나 늦은 경보 생성 뒤에도 판정 줄이 **옛 등급을 말했다**. 그래서 판정(현재 등급·경보 번호)만 읽을 때 만든다(Q5를 이렇게 다듬었다). 읽을 때 문자열에서 계정을 지우는 방식은 다른 줄에 섞이면 새므로 가린 판은 만들 때 함께 저장한다 |
+| **Q6 목업 배치를 유지** | 필터, 목록+상세, 재정의 요청 폼과 이력 표 구성을 그대로 두고 필터·딥 링크(`#analysis?threat=<id>`)·`대기 중만 보기`를 더했다 |
+| 승인 때 등급이 달라졌으면 409 | 요청과 승인 사이에 다른 경로로 등급이 바뀌었을 때 오래된 판단으로 덮어쓰지 않는다 |
+| 위협 1건에 대기 요청 하나(부분 유일 인덱스) | 동시에 서로 다른 등급으로 요청해 승인 순서가 결과를 바꾸는 일을 막는다. 앱 검사 대신 DB가 보장해 경쟁 상태가 없다 |
+| 기간 필수, `page × size` 상한 | 3장 조회와 같은 비용 상한 |
+
+#### 보안 점검 대응 요약
+
+| 항목 | 문제 | 대응 |
+|---|---|---|
+| 자기 승인 | 요청자가 스스로 승인해 통제가 무의미해짐 | 앱 403 + DB `CHECK (requested_by <> processed_by)` |
+| 동시 요청·승인 | 같은 위협에 요청이 겹치거나 같은 요청을 두 번 처리 | 위협·요청 행 `FOR UPDATE`, 부분 유일 인덱스 → 409 |
+| 오래된 승인 | 등급이 바뀐 뒤 옛 요청을 승인 | 승인 때 현재 등급 확인 → 409 |
+| 요약으로 계정 노출 | VIEWER 요약에 계정 문자열 | 만들 때 가린 판을 저장, 없으면 `null`(fail-closed) |
+| 연관 이벤트로 계정 추측 | VIEWER가 계정 기준 조회 결과 유무로 가린 계정을 추측 | `by=user` 403 |
+| 닫힌 경보 | 승인이 처리 기록을 지움 | 상태·오탐은 그대로, 등급만 변경 + `SEVERITY` 이력 |
+| 입력 길이 | 무제한 사유 | 설정 상한 500자(DB 컬럼과 일치를 테스트로 확인) |
+| 요약이 탐지·상세를 멈춤 | 연관 이벤트가 매우 많으면 맥락 집계가 오래 걸려 탐지 배치·상세 조회가 지연·실패 | `fill_safe`: 세이브포인트 + `statement_timeout` 500ms(되돌림), 실패하면 NULL로 두고 나중에 재시도. 집계는 최근 10,000건까지(`이상` 표시), 상세·연관에 `limit_time` |
+| 판정 줄이 옛 값 | 재정의 승인 뒤에도 요약이 옛 등급·`경보 없음`을 말함 | 3줄(판정)은 읽을 때 현재 값으로 만듦 |
+| 자유 입력·로그인 ID 노출 | VIEWER가 재정의 사유·의견에서 민감한 값을, 요청자·처리자 로그인 ID를 봄. 경보 이력 의견도 마찬가지 | `reason`·`process_comment`·`requested_by`·`processed_by`를 `null`(`*_masked`), 경보 이력 `SEVERITY`의 `comment`도 `null` |
+| 가림 규칙이 곳곳에 | 목록·상세·요약이 서로 다른 기준이라 한쪽에서 새어 나감 | `summary.account_masked` 한 곳, fail-closed(규칙 유형 NULL, 연결 이벤트 중 하나라도 로그인 실패 계열, 그룹 키 가림) |
+| 계정 기준 맥락 | 출발지 IP 없는 위협의 맥락 집계가 계정의 다른 활동을 드러냄 | VIEWER판 2줄을 안내 문구로 바꿈 |
+| 동시 승인·취소 | 같은 요청을 두 번 처리 | 요청 행 `FOR UPDATE`. 이중 승인, 승인 대 취소 모두 200 하나·409 하나(시험으로 확인) |
+
+### 4.11 운영
+
+- **DB 적용**: `./init_db.sh siren_db 10 99`. 10은 01, 05, 06 다음, 99 앞에서 실행한다. 여러 번 실행해도 안전하다(`IF NOT EXISTS`, 설정은 이미 있으면 유지). 새 테이블을 만들었으므로 **99(권한)를 다시 실행**한다. `init_db.sh`의 전체 목록(`--test` 포함)은 `01 02 04 05 06 07 08 09 10 99`다.
+- **ADMIN 두 명 이상**으로 운영한다(4.8).
+- 새 프로세스가 없다. 웹을 재시작하면 반영된다. 3줄 요약은 탐지기(5장)가 위협을 만들 때 함께 만들므로 탐지기도 새 코드로 재시작해야 새 위협에 요약이 붙는다. 그 전의 위협은 상세를 처음 열 때 만든다.
+- 감사 이력은 `admin_audit_log`에서, 경보 쪽 변경은 `alert_history`(`action = 'SEVERITY'`)에서 본다.
+
+### 4.12 검증 결과 (개발 VM, 2026-11-30)
+
+- **pytest**: 전체 626 passed, 2 skipped(전달받은 결과). 영역 4 테스트는 세 파일이다. `test_analysis.py`(16), `test_analysis_security.py`(9: 요약 실패가 탐지를 멈추지 않음, 시간 초과 처리와 설정 복원, 맥락 집계 상한, VIEWER의 재정의 글·처리자 가림, 계정 가림 규칙 공용·fail-closed, 상세·연관의 시간 상한, 판정 줄의 현재 상태 반영, 계정 기준 맥락 가림), `test_analysis2.py`(26: 추가 시험, **동시성** 포함. 이중 승인과 승인 대 취소는 정확히 200 하나, 409 하나). 기능 시험 `test_analysis.py`는(요약 탐지·VIEWER판·지연 생성, 권한 표와 자기 승인, DB `CHECK`, 단일 대기·검증, 오래된 요청 409, 경보 정책별 생성, 닫힌 경보 유지·감사, 목록 필터·페이지·마스킹, 연관 이벤트, DDL 길이와 설정 일치, 한글 조사 선택).
+- **e2e**: `192.0.2.66`에서 SSH 실패 12건(서로 다른 계정 `scan12` 등)이 위협 `EVT-20261130-0007`(CRITICAL)과 경보 `ALT-0007`을 만들었다. 3줄 요약은 다음과 같았다.
+  - `출발지 IP 192.0.2.66 · 계정 scan12: … 'SSH 인증 실패' 12건 (계정 12개)`
+  - `맥락: 전후 24시간 같은 출발지 IP의 다른 이벤트 — 없음`
+  - `판정: 규칙 'SSH 반복 인증 실패' → 위험 등급 CRITICAL, 경보 ALT-0007`
+  - VIEWER판은 첫 줄이 `계정(가림)`이다. (이 e2e는 3줄을 저장하던 때의 결과이고, 지금은 3번째 줄을 읽을 때 만든다. 내용은 같다.)
+- 테스트·보안 점검에서 더 나오는 것이 있으면 이 절을 보강한다.
+
+---
+
 ## 5장 탐지·경보
 
-기능정의서 2차 No 117–152(WBS 5). 파서가 만든 정규화 이벤트(`normalized_event`)를 별도 프로세스인 **탐지기**(`python -m detector`)가 읽어 활성 규칙과 비교한다. 조건에 맞으면 위협 이벤트(`threat_event`)와 경보(`alert`)를 만든다. 웹은 규칙 관리, 탐지 결과 조회, 경보 처리 API만 맡는다. 이 장은 전제원이 구현한 영역 5를 보안 점검으로 보강한 뒤의 코드를 기준으로 쓴다. 분석·위험등급(4장)은 아직 쓰지 않았다(장 번호를 비워 둔다).
+기능정의서 2차 No 117–152(WBS 5). 파서가 만든 정규화 이벤트(`normalized_event`)를 별도 프로세스인 **탐지기**(`python -m detector`)가 읽어 활성 규칙과 비교한다. 조건에 맞으면 위협 이벤트(`threat_event`)와 경보(`alert`)를 만든다. 웹은 규칙 관리, 탐지 결과 조회, 경보 처리 API만 맡는다. 이 장은 전제원이 구현한 영역 5를 보안 점검으로 보강한 뒤의 코드를 기준으로 쓴다. 위협을 분석하고 위험 등급을 재정의하는 쪽은 4장이다.
 
 > 이 장을 쓰면서 아래 e2e(5.12)를 개발 VM에서 직접 실행해 확인했다(2026-11-30, 보안 재점검 뒤 한 번 더). 단위 테스트(pytest)는 전달받은 결과(584 passed, 2 skipped)를 5.12에 적었다.
 > 이 장의 코드는 `feature/detect` 브랜치의 커밋하지 않은 변경 상태를 읽었다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
@@ -1976,7 +2248,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 ### A.1 system_setting (DB, 화면에서 변경)
 
-시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`.
+시드: `06_system_setting.sql`, `07_collect.sql`, `08_parse.sql`(`parse.regex_timeout_ms` 포함), `09_detect.sql`, `10_analysis.sql`.
 
 | 영역 | 키 | 기본값 | 쓰임 | 반영 |
 |---|---|---|---|---|
@@ -2008,6 +2280,12 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 파싱 | `parse.self_watch_lag_sec` | 5 | DB 감시: `created_at`이 이 초 지난 행만 읽음(커밋 순서와 ID 순서 차이로 인한 누락 방지) | 캐시 후 |
 | 보관(영역 8) | `log.retention_days` | 90 | 원본 로그 보관 기간(일) | (영역 8) |
 | 보관(영역 8) | `log.purge_time` | `"03:00"` | 보관 기간 경과 로그 삭제 시각 | (영역 8) |
+| 분석(영역 4) | `analysis.override_reason_max` | 500 | 위험 등급 재정의 요청 사유 최대 길이(글자). 컬럼 길이(500) 이하여야 함 | 캐시 후 |
+| 분석(영역 4) | `analysis.override_comment_max` | 500 | 재정의 승인·반려 의견 최대 길이(글자). 컬럼 길이(500) 이하 | 캐시 후 |
+| 분석(영역 4) | `analysis.related_window_hours` | 24 | 연관 이벤트·3줄 요약 맥락을 찾는 위협 전후 범위(시간) | 캐시 후(이미 만든 요약은 그대로) |
+| 분석(영역 4) | `analysis.summary_context_types` | 5 | 3줄 요약 둘째 줄에 적는 이벤트 유형 최대 개수(건수 많은 순) | 캐시 후(이미 만든 요약은 그대로) |
+| 분석(영역 4) | `analysis.summary_timeout_ms` | 500 | 3줄 요약 생성 쿼리 시간 상한(ms). 넘으면 요약 없이 두고 상세를 열 때 다시 시도 | 캐시 후 |
+| 분석(영역 4) | `analysis.summary_scan_max` | 10000 | 요약 맥락 집계가 읽는 연관 이벤트 최대 수(최근순, 닿으면 `이상` 표시) | 캐시 후(이미 만든 요약은 그대로) |
 | 탐지(영역 5) | `detect.default_window_sec` | 300 | 기본 탐지 시간 창. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
 | 탐지(영역 5) | `detect.default_threshold` | 10 | 기본 탐지 임계 횟수. **코드가 읽지 않는다(예약, C.4)** | 캐시 후 |
 | 탐지(영역 5) | `detect.startup_lookback_min` | 60 | 탐지기가 처음 시작할 때(`parse_cursor`의 `detector` 행이 없을 때) 되짚을 과거 범위(분). 그 뒤에는 쓰지 않음 | 캐시 후, 처음 시작에만 |
@@ -2098,6 +2376,17 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 | 조회·파싱 | GET | `/logs/targets`, `/logs/event-types`, `/logs/parser/status` | 로그인 | 3.8 |
 | 개발 | (다수) | `/dev/*` (`APP_PROFILE=dev`일 때만) | ADMIN | 0.5 |
 
+분석·위험 등급 API(영역 4)는 4장이 다룬다. 경로는 `/analysis/*`이고 POST는 본문이 없어도 `{}`를 보낸다(4.7).
+
+| 영역 | 메서드 | 경로 | 권한 | 장 |
+|---|---|---|---|---|
+| 분석 | GET | `/analysis/threats`, `/analysis/threats/<id>` | 로그인(원문·계정·요약은 VIEWER 마스킹) | 4.3, 4.8 |
+| 분석 | GET | `/analysis/threats/<id>/related` | 로그인(`by=user`는 ADMIN·ANALYST) | 4.5 |
+| 분석 | GET | `/analysis/overrides` | 로그인 | 4.7.1 |
+| 분석 | POST | `/analysis/threats/<id>/overrides` | ADMIN·ANALYST | 4.6, 4.7.2 |
+| 분석 | POST | `/analysis/overrides/<id>/approve`, `/reject` | ADMIN(요청자 제외) | 4.6, 4.7.2 |
+| 분석 | POST | `/analysis/overrides/<id>/cancel` | 요청자 본인(ADMIN·ANALYST) | 4.6, 4.7.2 |
+
 탐지·경보 API(영역 5)는 5장이 다룬다. 경로는 `/rules`, `/threats`, `/alerts`다(예전 메모의 `/detection-rules`가 아니다). 응답·검증·상태코드는 5.7.
 
 | 영역 | 메서드 | 경로 | 권한 | 장 |
@@ -2186,3 +2475,19 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 14. **탐지기 상태(`DETECTOR`)를 화면에 보여 주는 곳이 없다.** DB(`service_status`)에서만 본다. 탐지기가 죽어도 경보가 오지 않는다.
 15. **탐지기를 여러 개 띄워도 빨라지지 않는다.** advisory lock으로 한 번에 한 곳만 처리한다(중복은 없다).
 16. **테스트**: `tests/test_detect_h2.py`, `test_detect_engine.py`, `test_detect_api.py`. 전달받은 전체 결과는 pytest 584 passed, 2 skipped이고 이 문서를 쓰면서 직접 돌리지는 않았다. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11).
+
+### C.5 분석·위험 등급 (4장)
+
+1. **ADMIN이 한 명이면 그 ADMIN이 낸 재정의는 승인할 수 없다.** 요청자 본인은 승인·반려가 막혀 있고(앱 + DB `CHECK`) 취소만 된다. 운영은 ADMIN을 둘 이상 둔다. ANALYST의 요청은 ADMIN 한 명이어도 승인된다.
+2. **요약 1–2줄은 한 번 만들면 다시 만들지 않는다.** 2번째 줄(맥락)은 그 시점의 사실이고, 오래된 위협의 요약은 **상세를 처음 연 시점**에 만들어지므로 그 시점 기준의 맥락이다. 3번째 줄(판정)은 읽을 때마다 현재 등급·경보 번호로 만든다. 맥락 집계는 최근 `analysis.summary_scan_max`(10,000)건까지만 읽으므로 그 수에 닿으면 `(최근 N건 이상 중 집계)`로 표시되고 정확한 건수가 아니다. 요약 생성이 시간 상한(`analysis.summary_timeout_ms`, 500ms)에 걸려 실패하면 상세의 `summary`는 `null`이고 다음에 상세를 열 때 다시 시도한다.
+3. **요약은 고정 템플릿이다.** 원인 추정이나 자연어 설명은 없다(외부 LLM 미사용, 의도한 결정). 요약 문구를 바꿔도 이미 저장된 요약은 안 바뀐다.
+4. **재정의는 `threat_event`와 `alert`만 바꾼다.** `normalized_event.severity`는 그대로라서 이벤트 검색의 위험 등급과 위협의 등급이 달라질 수 있다(연관 이벤트 목록의 `severity`).
+5. **경보가 이미 있는 위협의 등급을 낮춰도 경보는 사라지지 않는다.** 등급만 바뀐다(예: INFO). 경보가 없는 위협의 등급을 올릴 때만 `alert_policy`에 따라 경보가 새로 생긴다. 정책이 `NONE`(INFO 기본)이면 올려도 경보가 안 생길 수 있다.
+6. **닫힌(`RESOLVED`)·오탐 경보도 등급이 바뀐다.** 상태는 다시 열지 않으므로 등급 변경을 알리는 곳은 `alert_history`뿐이다.
+7. **재정의 사유·처리 의견·요청자·처리자는 VIEWER에게 가려진다**(`null`, `reason_masked`·`comment_masked`·`actor_masked`). 경보 이력의 `SEVERITY` 의견도 마찬가지다. 반대로 ADMIN·ANALYST 화면에는 그대로 보이므로, 사유에 계정·토큰 같은 민감한 값을 적지 않도록 안내하는 편이 좋다.
+8. **연관 이벤트 범위는 위협 전후 24시간(`analysis.related_window_hours`)이고 한 번에 최대 200건**(`size`)이다. 그 밖의 이벤트는 3장 이벤트 검색으로 본다. 출발지 IP나 계정이 없는 위협은 연관 이벤트를 찾을 수 없다(400).
+9. **목록은 탐지 시각 기준 최대 7일**(`ui.raw_search_max_days`)이다.
+10. **한 위협에 대기 중 요청은 하나다.** 등급을 다시 바꾸려면 기존 요청을 승인·반려·취소해야 한다. 이미 승인된 등급을 되돌리는 것도 새 요청이다(이력이 쌓인다). 요청 뒤 위협 등급이 다른 경로로 바뀌면 승인은 409다.
+11. **요약의 VIEWER판이 없는 행(직접 넣은 요약 등)은 VIEWER에게 `null`이다**(fail-closed). 출발지 IP가 없는 위협의 계정 기준 맥락(2줄)은 VIEWER에게 안내 문구로 바뀐다. 계정을 숨길지는 `summary.account_masked` 한 곳의 판정이다. 연결된 이벤트 중 하나라도 로그인 실패 계열이면 숨기므로 숨김이 넓은 편이다(안전 쪽).
+12. **재정의 요청·취소의 반복에는 횟수 제한(rate limit)이 없다.** 한 사용자가 요청과 취소를 계속 반복해 `severity_override`·`admin_audit_log` 행을 늘릴 수 있다. 승인에는 다른 ADMIN이 필요해 경보가 쏟아지지는 않는다. 필요하면 사용자당 요청 횟수 제한을 둔다.
+13. **테스트**: `tests/test_analysis.py`(16), `test_analysis_security.py`(9), `test_analysis2.py`(26). 전체 pytest는 626 passed, 2 skipped(전달받은 결과이고 이 문서를 쓰면서 직접 돌리지는 않았다). 동시성 시험은 이중 승인과 승인 대 취소가 정확히 200 하나, 409 하나임을 확인한다. pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11). 화면(`AnalysisPage.jsx`)의 동작은 눌러 보며 확인하지 않았다.

@@ -5,7 +5,7 @@
 import re
 
 from database.db import jsonb
-from . import alerts, events
+from . import alerts, events, summary
 from .common import SEVERITIES, ApiError, KST, iso, max_severity, now_utc, truncate
 from .common import MASK_USER_EVENT_TYPES, VIEWER_EXTRA_KEYS, can_see_raw, mask_event_fields   # 영역5 보강(M4)
 
@@ -57,6 +57,7 @@ def create(conn, rule, group_key, matched, alert_title, evidence, event_count=No
             e["severity"] = merged
 
     alerts.create_from_threat(conn, threat_id, severity, alert_title)
+    summary.fill_safe(conn, threat_id)   # 영역 4: 3줄 요약 (No 95–96), 탐지 때 한 번. 실패해도 탐지는 계속
     return threat_id
 
 

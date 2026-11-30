@@ -4,7 +4,7 @@
 """
 from datetime import date, datetime, time, timedelta
 
-from .common import KST, ApiError, audit, current_user_id, iso, truncate
+from .common import KST, ApiError, audit, can_see_raw, current_user_id, iso, truncate
 
 # 경보 처리 상태: 미확인 → 확인 → 처리 완료 (No 147–148). 오탐 여부는 별도 컬럼.
 STATUSES = ("NEW", "ACK", "RESOLVED")
@@ -13,6 +13,7 @@ NEXT_STATUS = {"NEW": "ACK", "ACK": "RESOLVED", "RESOLVED": None}
 # alert_history.action 값 (명세서: STATUS/FALSE_POSITIVE/ASSIGN/COMMENT)
 ACTION_STATUS = "STATUS"
 ACTION_FALSE_POSITIVE = "FALSE_POSITIVE"
+ACTION_SEVERITY = "SEVERITY"   # 영역 4: 위험 등급 재정의 승인으로 경보 등급 변경
 
 
 def create_from_threat(conn, threat_id, severity, title):
@@ -160,13 +161,16 @@ def histories(conn, alert_id):
     _find(conn, alert_id)
     rows = conn.execute(
         "SELECT * FROM alert_history WHERE alert_id = %s ORDER BY created_at, history_id", (alert_id,)).fetchall()
+    hide = not can_see_raw(conn)
     return [{
         "history_id": h["history_id"],
         "alert_id": h["alert_id"],
         "action": h["action"],
         "from_value": h["from_value"],
         "to_value": h["to_value"],
-        "comment": h["comment"],
+        # 보안점검 2: 위험 등급 재정의 처리 의견은 자유 입력이라 원문 열람 역할(ADMIN · ANALYST)만
+        "comment": None if hide and h["action"] == ACTION_SEVERITY else h["comment"],
+        "comment_masked": hide and h["action"] == ACTION_SEVERITY and h["comment"] is not None,
         "actor_id": h["actor_id"],  # 시스템 자동이면 None
         "created_at": iso(h["created_at"]),
     } for h in rows]

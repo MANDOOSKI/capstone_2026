@@ -26,7 +26,7 @@ TEST_DB=${TEST_DB:-siren_test}
 for v in "$APP_ROLE" "$OWNER" "$TEST_DB"; do   # SQL 에 그대로 들어가므로 식별자 형식만 허용
     [[ "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "롤/DB 이름 형식 오류: $v"; exit 1; }
 done
-ALL=(01 02 04 05 06 07 08 09 99)
+ALL=(01 02 04 05 06 07 08 09 10 99)
 
 if [[ "${1:-}" == "--test" ]]; then
     DB=$TEST_DB
