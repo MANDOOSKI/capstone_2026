@@ -447,6 +447,8 @@ def _validate_condition(conn, c):   # 영역5 보강: 설정값(상한) 조회�
 _REPEATS = {_sre_parse.MAX_REPEAT, _sre_parse.MIN_REPEAT}
 if hasattr(_sre_parse, "POSSESSIVE_REPEAT"):
     _REPEATS.add(_sre_parse.POSSESSIVE_REPEAT)
+# 3.11+: 원자 그룹 (?>...) . 값(av)이 곧 하위 패턴이다. 안 들여다보면 (?>(a+)+b) 를 놓친다
+_ATOMIC = getattr(_sre_parse, "ATOMIC_GROUP", object())
 
 
 def dangerous_regex(pattern):
@@ -460,6 +462,8 @@ def dangerous_regex(pattern):
 def _children(op, av):
     if op == _sre_parse.SUBPATTERN:
         return [av[-1]]
+    if op == _ATOMIC:
+        return [av]
     if op == _sre_parse.BRANCH:
         return av[1]
     if op in (_sre_parse.ASSERT, _sre_parse.ASSERT_NOT):
@@ -503,12 +507,16 @@ def _ambiguous_branch(items):
             return True
         if op == _sre_parse.SUBPATTERN and _ambiguous_branch(list(av[-1])):
             return True
+        if op == _ATOMIC and _ambiguous_branch(list(av)):
+            return True
     return False
 
 
 if __name__ == "__main__":   # 자가 확인: python -m services.rules
     bad = [r"(a+)+", r"(a*)*", r"(a+)*", r"(a{2,})+", r"(a|a)*", r"(a|aa)+", r"(.*a)+", r"(?:x+y?)+",
            r"((ab)+)*", r"(\d+\s?)+$", r"(a|b|ab)*c"]
+    if hasattr(_sre_parse, "ATOMIC_GROUP"):   # 3.11+ 문법
+        bad += [r"(?>(a+)+b)", r"((?>a|a))*"]
     good = [r"\d+\s+\w+", r"(\d{1,3}\.){3}\d{1,3}", r"(a|b)*c", r"^Failed password for (invalid user )?\S+",
             r"(ab|ac)+", r"[a-z]+@[a-z]+", r"(?:GET|POST) /admin", r"sudo: .* COMMAND=/bin/(ba)?sh"]
     for p in bad:

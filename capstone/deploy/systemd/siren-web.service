@@ -1,0 +1,44 @@
+[Unit]
+Description=SIREN SIEM 웹 (gunicorn, 127.0.0.1 — nginx 가 앞에서 HTTPS)
+Documentation=file:///opt/siren/deploy/README.md
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=siren
+Group=siren
+EnvironmentFile=/etc/siren/siren.env
+Environment=PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/siren/app/backend
+ExecStart=/opt/siren/venv/bin/python -m gunicorn --bind 127.0.0.1:${APP_PORT} --workers ${SIREN_WEB_WORKERS} --timeout 120 --access-logfile - --error-logfile - wsgi:app
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+CapabilityBoundingSet=
+AmbientCapabilities=
+# 공통 보안 설정 (PrivateDevices · MemoryDenyWriteExecute 는 /dev/log(자체 기록 syslog) · 확장 모듈 호환 때문에 뺌)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+ProtectProc=invisible
+ProcSubset=pid
+# 업로드 파일 (웹이 쓰고 수집기가 읽고 지운다)
+ReadWritePaths=/var/lib/siren/uploads
+
+[Install]
+WantedBy=multi-user.target

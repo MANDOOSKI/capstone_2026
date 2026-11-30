@@ -10,3 +10,5 @@ croniter>=2.0
 regex>=2023.0
 # PDF 보고서 (영역 7)
 fpdf2>=2.8
+# 운영 WSGI 서버 (gunicorn wsgi:app). 개발은 python run.py
+gunicorn==23.0.0

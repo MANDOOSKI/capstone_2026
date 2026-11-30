@@ -4,7 +4,7 @@
 
 > 기준: 실제 코드(브랜치별 최신). 설계 결정(Q 번호)과 코드가 다르면 코드를 기준으로 썼다.
 > 경로는 `capstone/` 기준이다. 예: `backend/services/auth.py`
-> 영역이 늘면 이 파일에 장을 추가한다(영역 1~8이 모두 장으로 있다: 1~3장, 4~8장). 설치·패키징(`install.sh`, systemd, HTTPS 등)은 별도 작업이다.
+> 영역이 늘면 이 파일에 장을 추가한다(영역 1~8이 모두 장으로 있다: 1~3장, 4~8장). 설치·배포(`install.sh`, systemd, HTTPS 등)는 9장이다(v0.123).
 
 ---
 
@@ -28,6 +28,8 @@
   - 7.1 개요·No 매핑 / 7.2 구성 파일 / 7.3 보고서의 조건 / 7.4 서버에 파일을 두지 않는다 / 7.5 숫자와 파일 / 7.6 API / 7.7 화면 / 7.8 권한 / 7.9 테이블·기록 규칙 / 7.10 설계 근거 / 7.11 운영 / 7.12 검증 결과
 - [8장 시스템 설정](#8장-시스템-설정) (No 213–238)
   - 8.1 개요·No 매핑 / 8.2 구성 파일 / 8.3 설정값과 검증 메타데이터 / 8.4 로그 보관 기간과 자동 정리 / 8.5 경보 정책 / 8.6 화면 설정 / 8.7 시스템 상태·버전·저장 공간 / 8.8 이력 / 8.9 API / 8.10 권한 / 8.11 테이블·기록 규칙 / 8.12 설계 근거 / 8.13 운영 / 8.14 검증 결과
+- [9장 설치·배포](#9장-설치배포) (기능정의서 No 없음, WBS 5.x)
+  - 9.1 개요·구성 파일 / 9.2 번들 만들기 / 9.3 설치 흐름과 답변 / 9.4 DB 모드 / 9.5 파일·디렉터리·권한 / 9.6 systemd 유닛과 하드닝 / 9.7 파티션 타이머 / 9.8 nginx·TLS·보안 헤더 / 9.9 클라이언트 IP·514 포트 / 9.10 rsyslog 규칙 / 9.11 방화벽 / 9.12 업그레이드 / 9.13 제거 / 9.14 설치 확인 / 9.15 알려진 한계·확인하지 못한 것
 - [부록 A 설정값 목록](#부록-a-설정값-목록) / [부록 B API 목록](#부록-b-api-목록) / [부록 C 알려진 한계](#부록-c-알려진-한계)
 
 (2장에는 2.7이 없다. 설정값 목록을 부록 A로 모았기 때문이다. 4장은 영역 번호 순서에 맞춰 3장과 5장 사이에 있고, 4장의 위협·경보는 5장이 만든다.)
@@ -2829,7 +2831,7 @@ VIEWER 마스킹과 규칙 ADMIN 전용은 코드로 읽어 확인했고(테스�
 
 ## 8장 시스템 설정
 
-기능정의서 2차 No 213–238(영역 8). 관리자가 **화면에서 설정값을 바꾸고**, 로그 **보관 기간**을 정해 오래된 로그가 자동으로 정리되게 하며, **경보 발생 정책**과 **화면 설정(테마·목록 칼럼)**을 다루고, **시스템 상태·버전·저장 공간**과 **관리자 작업 이력·로그인 이력**을 본다. 앞의 장들이 "설정값은 `system_setting`에 둔다"고 미뤄 온 것을 여기서 화면과 검증으로 마무리한다. 계정 관리 화면은 없고 계정은 CLI(1.9)로 만든다. 이 장으로 영역 1~8이 모두 구현되었다(설치·패키징은 별도).
+기능정의서 2차 No 213–238(영역 8). 관리자가 **화면에서 설정값을 바꾸고**, 로그 **보관 기간**을 정해 오래된 로그가 자동으로 정리되게 하며, **경보 발생 정책**과 **화면 설정(테마·목록 칼럼)**을 다루고, **시스템 상태·버전·저장 공간**과 **관리자 작업 이력·로그인 이력**을 본다. 앞의 장들이 "설정값은 `system_setting`에 둔다"고 미뤄 온 것을 여기서 화면과 검증으로 마무리한다. 계정 관리 화면은 없고 계정은 CLI(1.9)로 만든다. 이 장으로 영역 1~8이 모두 구현되었다(설치·배포는 9장).
 
 > 이 장은 `feature/settings` 브랜치의 커밋하지 않은 변경 상태를 읽고 썼다. 코드와 이 문서가 다르면 코드를 기준으로 한다.
 > 개발 VM에서 확인한 것(2026-11-30): 13을 적용했고 설정 88개 키 모두에 검증 메타데이터가 들어 있다. 탐지기를 재시작하자 보관 기간 정리가 한 번 돌아 로그에 `파티션 0개 삭제`가 남았다. `purge --dry-run`이 동작한다. 전체 pytest: **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**. 화면을 눌러 보는 시험은 따로 하지 않았다.
@@ -3127,6 +3129,346 @@ user@vm:~$ sudo -u postgres psql -d siren_db -c "REVOKE CREATE ON SCHEMA public 
 - `tests/test_settings.py` 항목: 모든 키의 메타데이터, 검증 행렬(범위·형식·읽기 전용), 알 수 없는 키·본문, 비밀번호 길이 쌍, ADMIN 전용과 감사, 경보 정책 검증과 역할, 경보 정책이 새 위협에 적용됨, 화면 설정 검증·격리·갱신 손실 없음, 정리 dry-run 후 DROP, CLI dry-run, 최소 보관 7일, 하루 한 번 실행, 상태 stale 판정, 저장 공간 ADMIN 전용, 감사·로그인 이력, 감사 값 가림·자르기.
 - 전체 pytest(2026-11-30): **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**. 실패 1건은 `test_dashboard2.py`의 시험 가정(대시보드 백필이 이제 가장 오래된 원본부터 시작)이 낡은 것이어서 시험을 고친 뒤 대시보드·설정 시험 279 passed로 다시 통과했고, xfail 1건(감사 값의 `pwd` 가림)은 이후 코드를 고쳐 해소했다.
 - 보안 보강(대상별 트랜잭션·잠금 대기 상한, DB cutoff 하한 검사, `search_path` 고정과 `public.` 한정, 쌍 검사·범위 조정, 상태 `message`·이력 아이디·감사 값 가림, 단축 예약과 알림 규칙, 테마 허용 목록, 외부 글꼴 제거)이 모두 반영된 코드 기준이다.
+
+---
+
+## 9장 설치·배포
+
+영역 1~8의 기능 구현이 끝난 뒤의 **이행 작업**이다. 기능정의서 No는 없고(WBS 5.x), 인터넷이 없는 서버에 **번들 하나(`siren-<버전>-<os>.tar.gz`)로** 웹·수집기·파서·탐지기·PostgreSQL·nginx(HTTPS)·rsyslog 연동까지 한 번에 설치하고, 업그레이드와 제거도 스크립트로 하게 한다. 지원 OS는 **Ubuntu 22.04(`ubuntu22`)와 Rocky Linux 9(`rocky9`)** 두 가지다.
+
+> 이 장은 `feature/install` 브랜치의 커밋하지 않은 변경 상태(`deploy/`, `tools/build_bundle.sh`, `backend/wsgi.py` 등)를 읽고 썼다. 코드와 이 문서가 다르면 코드를 기준으로 한다. 버전은 이 작업이 커밋될 때 v0.123이 된다(`backend/VERSION`은 아직 `0.122`).
+> **실제 깨끗한 Ubuntu·Rocky VM에서 번들을 만들고 설치·업그레이드·제거해 본 결과는 이 문서에 없다.** 9.15에 확인하지 못한 것을 모았다.
+
+### 9.1 개요와 구성 파일
+
+| 파일 | 역할 |
+|---|---|
+| `tools/build_bundle.sh` | 빌드 VM에서 번들(`.tar.gz`)과 해시 파일을 만든다 (9.2) |
+| `deploy/install.sh` | 설치·업그레이드(`--upgrade`). 번들 루트에도 같은 파일이 복사된다 (9.3) |
+| `deploy/uninstall.sh` | 제거, `--purge`는 DB·설정·데이터까지 (9.13) |
+| `deploy/answers.env.example` | 비대화형 설치용 답변 파일 견본 (9.3) |
+| `deploy/systemd/*.service`, `siren-partitions.timer` | 웹·수집기·파서·탐지기 서비스, 파티션 타이머 (9.6, 9.7) |
+| `deploy/nginx/siren.conf`, `siren-headers.conf` | HTTPS 리버스 프록시, 보안 헤더 (9.8) |
+| `deploy/rsyslog/90-siren.conf` | 이 서버의 인증 로그를 수집기로 전달 (9.10) |
+| `deploy/README.md` | 운영자용 요약 |
+| `backend/wsgi.py` | 운영 WSGI 진입점(`gunicorn wsgi:app`) + `ProxyFix` (9.9) |
+| `backend/requirements.txt` | `gunicorn==23.0.0` 추가 |
+| `backend/database/14_ops.sql` | `ensure_partitions_ahead()` (9.7) |
+| `backend/database/init_db.sh` | `ALL`에 14 추가, `RERUN` 목록, `--rerun`, `SIREN_PSQL` (9.4, 9.12) |
+| `backend/services/rules.py` | Python 3.11의 원자 그룹 `(?>...)`을 ReDoS 검사가 들여다보게 함 (9.14) |
+
+```mermaid
+flowchart LR
+    B["빌드 VM (인터넷 O)<br/>build_bundle.sh"] -- "siren-버전-os.tar.gz<br/>+ .sha256 (별도 경로로 전달)" --> T["대상 서버 (인터넷 X)<br/>install.sh"]
+    T --> S1["/opt/siren<br/>app · venv · deploy"]
+    T --> S2["/etc/siren<br/>siren.env · tls"]
+    T --> S3[("PostgreSQL<br/>local 또는 remote")]
+    T --> S4["systemd 5 + timer<br/>nginx · rsyslog"]
+```
+
+### 9.2 번들 만들기 (`tools/build_bundle.sh`)
+
+**빌드 VM은 대상과 같은 OS(ubuntu22 또는 rocky9)의 깨끗한 VM이고 인터넷이 필요하다.** OS 패키지 의존성을 빌드 VM의 패키지 관리자로 풀기 때문에 OS가 다르면 스크립트가 거부한다(`--os`와 VM의 OS가 다르면 오류). OS마다 번들을 따로 만든다.
+
+```
+build@vm:~/capstone$ tools/build_bundle.sh                  # --os 는 /etc/os-release 로 자동 판별
+build@vm:~/capstone$ tools/build_bundle.sh --worktree       # 커밋 전 시험용 (작업 트리의 git 추적 파일)
+build@vm:~/capstone$ tools/build_bundle.sh --out /tmp/dist
+```
+
+| 옵션 | 의미 |
+|---|---|
+| `--os ubuntu22\|rocky9` | 기본은 자동 판별. 빌드 VM과 다르면 오류 |
+| `--out DIR` | 기본 `<저장소>/dist` |
+| `--worktree` | HEAD 대신 작업 트리의 **git 추적 파일**(스테이징 포함, **미추적 제외**)로 만든다. 새 파일(예: `deploy/`)은 `git add` 뒤에 쓴다 |
+
+사전 준비(빌드 VM): 공통 `git tar gzip sha256sum`, Node.js 20.19+ 또는 22.12+(vite 7)와 npm. ubuntu22는 `python3.10 python3.10-venv dpkg-dev`, rocky9는 `python3.11 python3.11-pip dnf-plugins-core createrepo_c`. 스크립트가 필요한 명령과 Node 버전을 먼저 검사한다. `sudo`는 `apt-get update`와 `dnf module enable`, Rocky 서명 키 가져오기에만 쓴다.
+
+#### 번들 구조
+
+```
+siren-<버전>-<os>/
+├── install.sh              ← deploy/install.sh 복사본
+├── app/
+│   ├── VERSION             ← backend/VERSION
+│   ├── backend/            ← git 추적 파일만 (tests · requirements-dev.txt · .env · __pycache__ 제외)
+│   └── frontend/dist/      ← npm ci && npm run build 결과
+├── wheels/                 ← requirements.txt 의 모든 .whl (전이 의존성 포함) + requirements.lock
+├── pkgs/<os>/              ← OS 패키지 + 전체 의존성 + 로컬 저장소 색인 + MANIFEST + FONT_PATH
+├── deploy/                 ← capstone/deploy
+└── SHA256SUMS
+```
+
+버전은 `backend/VERSION`(기본은 HEAD의 것). 파일 이름은 `siren-<버전>-<os>.tar.gz`, 같은 폴더에 `<이름>.tar.gz.sha256`이 생긴다. 커밋되지 않은 변경이 있고 `--worktree`가 아니면 "HEAD 기준" 경고를 낸다.
+
+#### 단계
+
+1. **소스**: `git archive HEAD`(또는 `--worktree`의 `git ls-files`)로 추출해 추적 파일만 쓴다. `tests`·`requirements-dev.txt`·`.env`·`__pycache__`를 뺀다.
+2. **프런트**: `npm ci && npm run build`.
+3. **파이썬 wheel**: 빌드 VM의 대상 파이썬(ubuntu22 3.10, rocky9 3.11)으로 `pip wheel --only-binary=:all:`. 바이너리 wheel이 없는 패키지가 있으면 **빌드 VM에서** 소스로 wheel을 만든다(경고). 번들에는 `.whl`만 들어간다(다른 파일이 섞이면 오류).
+   - **`wheels/requirements.lock`**: wheels의 모든 wheel을 `이름==버전`으로 고정한 목록. 같은 패키지의 wheel이 두 버전이면 오류.
+   - **오프라인 설치 시험**: 새 venv에 `--no-index --only-binary=:all:`로 lock과 `requirements.txt`를 함께 설치하고 `pip check`까지 통과해야 한다. lock이 앱의 요구를 만족한다는 증거다.
+4. **OS 패키지와 의존성**
+   - ubuntu22: `apt-cache depends --recurse`(Recommends·Suggests 제외)로 의존성 전체 이름을 얻고 `apt-get download`. 설치 쪽도 `--no-install-recommends`다. `dpkg-scanpackages`로 `Packages.gz` 색인을 만든다. 패키지는 `postgresql-14 postgresql-client-14 nginx python3.10 python3.10-venv openssl rsyslog fonts-noto-cjk curl`. `MANIFEST`에 서명된 apt 저장소의 URI·크기·해시를 남긴다.
+   - rocky9: `dnf module enable postgresql:15` 뒤 `dnf download --resolve --alldeps`(빌드 VM에 이미 설치된 의존성도 받는다). 패키지는 `postgresql-server postgresql nginx python3.11 python3.11-pip openssl rsyslog google-noto-sans-cjk-ttc-fonts policycoreutils-python-utils curl`. **모든 rpm을 `rpm -K`로 Rocky 키 서명 검증**하고(키가 rpmdb에 없으면 `rpm --import`) 하나라도 어긋나면 중단한다. `createrepo_c`로 저장소 색인. 모듈 메타데이터(`modules.yaml`)는 넣지 않는다.
+   - 두 OS 모두 보고서 글꼴(`NotoSansCJK-Regular.ttc`) 경로를 패키지 목록에서 찾아 `pkgs/<os>/FONT_PATH`에 적는다(설정 `report.font_path`가 이 값으로 채워진다, 9.3).
+5. **권한·체크섬·압축**: 디렉터리 0755, 파일 0644, 스크립트(`*.sh`와 `deploy/` 아래 `#!` 파일) 0755. `SHA256SUMS`(번들 안 모든 파일, `SHA256SUMS` 자신 제외). `tar --owner=0 --group=0 --numeric-owner --sort=name`으로 소유자를 root로 고정해 압축하고, 같은 폴더에 `sha256sum` 결과 파일을 만든다.
+
+#### 해시는 별도 경로로 전달한다
+
+번들 안의 `SHA256SUMS`는 **압축을 푼 파일이 번들과 같은지**만 말해 준다. 번들 자체를 누군가 바꾸면 `SHA256SUMS`도 같이 바꿀 수 있다. 그래서 `.tar.gz.sha256`(또는 그 안의 해시 값)은 **번들과 다른 경로**(메일·메신저·문서 등)로 전달하고, 설치 전에 `sha256sum -c`로 확인한다. 같은 경로로 보내면 위·변조를 막지 못한다(스크립트도 끝에 이 알림을 출력한다).
+
+### 9.3 설치 흐름과 답변
+
+```
+root@server:~# tar xzf siren-0.123-ubuntu22.tar.gz && cd siren-0.123-ubuntu22
+root@server:~/siren-0.123-ubuntu22# ./install.sh                         # 대화형
+root@server:~/siren-0.123-ubuntu22# ./install.sh --config answers.env    # 답변 파일 (비밀번호는 묻거나 환경변수)
+root@server:~/siren-0.123-ubuntu22# ./install.sh --upgrade               # 업그레이드 (9.12)
+```
+
+root로 실행한다. `set -euo pipefail`, `umask 077`. 이미 `/opt/siren/app`이 있으면 `--upgrade`를 쓰라며 거부한다.
+
+#### 순서
+
+| 단계 | 내용 |
+|---|---|
+| 번들 검증 | 번들에 **심볼릭 링크가 있으면 거부**. 번들을 `/root/siren-install.XXXXXX`(0700)로 복사해 `SHA256SUMS`를 `--strict`로 검증하고, **목록에 없는 파일(추가·누락)이 있어도 거부**한다. 이후 이 복사본만 쓴다(검증 뒤 원본이 바뀌는 시간차 공격 방지) |
+| OS 판별 | `/etc/os-release`로 ubuntu22(python3.10) 또는 rocky9(python3.11). 다른 OS는 거부 |
+| 답변 모으기 | 질문 또는 답변 파일 + 형식 검사 (아래) |
+| OS 패키지 | 번들 저장소만 사용, 네트워크 없이 (9.5) |
+| PostgreSQL·DB·롤 | local이면 준비, DB와 롤 생성, `public` 스키마 CREATE 회수 (9.4) |
+| 사용자·디렉터리 | `siren` 시스템 사용자, 디렉터리 (9.5) |
+| 앱·가상환경 | `/opt/siren/app`, `/opt/siren/venv` (`pip --no-index`) |
+| 설정 파일 | `/etc/siren/siren.env`, `install.conf` |
+| 스키마 | `init_db.sh` 전체(`ALL`), 글꼴 설정, 수집 대상 등록 |
+| HTTPS·nginx·rsyslog·방화벽 | 9.8, 9.10, 9.11 |
+| systemd | 유닛 설치·시작 (9.6) |
+| 첫 관리자 | `flask --app run create-admin` (아래) |
+| 확인 | 9.14 |
+
+#### 답변 항목 (`answers.env.example`)
+
+| 키 | 기본값 | 의미 |
+|---|---|---|
+| `SIREN_DB_MODE` | `local` | `local`(이 서버에 PostgreSQL) 또는 `remote` |
+| `SIREN_DB_NAME`, `SIREN_DB_APP_USER`, `SIREN_DB_OWNER` | `siren`, `siren_app`, `siren_db` | DB 이름, 앱 접속 롤, 테이블 소유자 롤 |
+| `SIREN_DB_HOST`, `SIREN_DB_PORT`, `SIREN_DB_ADMIN_USER` | -, 5432, `postgres` | remote일 때만. DB·롤을 만들 수 있는 관리자 롤 |
+| `SIREN_TLS_MODE` | `self` | `self`(자체 서명 생성) 또는 `file`(가진 인증서) |
+| `SIREN_SERVER_NAME` | `hostname -f` | 인증서 CN과 nginx `server_name` |
+| `SIREN_TLS_IPS` | 이 서버의 첫 IP | 자체 서명 인증서 SAN에 넣을 IP(쉼표 구분) |
+| `SIREN_TLS_CERT`, `SIREN_TLS_KEY` | - | `file` 모드의 인증서·키 경로 |
+| `SIREN_ADMIN_LOGIN`, `SIREN_ADMIN_NAME` | `admin`, `관리자` | 첫 관리자 |
+| `SIREN_OPEN_FIREWALL` | `yes` | 80·443·514 방화벽 열기 |
+| `SIREN_WEB_WORKERS` | `2` | gunicorn 워커 수 (9.15) |
+
+- **답변 파일은 소스로 실행하지 않고 한 줄씩 읽는다**(`SIREN_[A-Z0-9_]+=값`만). 이름에 `PASSWORD`가 들어간 키가 있으면 **즉시 거부**한다.
+- 모든 값에 형식 검사: DB·롤 이름 `^[a-z_][a-z0-9_]{0,62}$`, 호스트 이름·IP, 포트 1~65535, 관리자 아이디 `^[A-Za-z0-9._-]{3,50}$`, 워커 수 1~99. 이 값들이 SQL·명령줄·설정 파일에 들어가므로 따옴표 처리가 필요 없는 문자만 허용하는 것이다.
+- 대화형이면 기본값을 보여 주며 묻는다. 답변 파일 모드에서 빠진 키는 기본값으로 채운다.
+
+#### 비밀번호는 저장하지도 명령줄에 두지도 않는다
+
+| 비밀번호 | 어떻게 받나 | 어디에 남나 |
+|---|---|---|
+| 앱 DB 롤(`siren_app`) | **사람이 정하지 않는다.** `openssl rand -hex 24`로 자동 생성 | `/etc/siren/siren.env`의 `DB_PASSWORD`뿐 (0600 root) |
+| 원격 DB 관리자 | 묻기(`read -s`, 확인 입력) 또는 환경변수 `SIREN_DB_ADMIN_PASSWORD` | 셸 변수로만. 설치 끝나면 사라진다 |
+| 첫 웹 관리자 | 묻기 또는 환경변수 `SIREN_ADMIN_PASSWORD` (정책은 시스템 설정의 최소 길이·조합) | DB에는 Argon2 해시로만 |
+
+- 설치기는 시작하자마자 이 환경변수들을 셸 변수로 옮기고 `unset`한다. 자식 프로세스 환경에 남기지 않고, 필요한 명령에만 `PGPASSWORD=...`로 넘긴다.
+- **명령줄에 비밀번호를 두지 않는다**(`ps`에 보이므로). SQL의 롤 비밀번호는 `psql_set` 함수가 `\set pw '...'`를 **표준 입력**으로 만들어 넘기고, 첫 관리자 비밀번호도 `printf ... | flask create-admin`처럼 표준 입력으로 준다(`setsid -w`로 제어 터미널을 떼어 getpass가 표준 입력을 읽게 한다. 환경은 `env -i`로 비우고 `siren.env`에서 필요한 키만 골라 넘긴다).
+- 비밀번호 입력이 필요한데 터미널이 아니면(`[[ -t 0 ]]` 거짓) 환경변수로 달라며 중단한다.
+
+### 9.4 DB 모드
+
+| | `local` | `remote` |
+|---|---|---|
+| 서버 패키지 | 번들의 PostgreSQL을 설치(Ubuntu 14, Rocky 15) | **psql 클라이언트만** 설치 |
+| 관리자 접속 | `runuser -u postgres -- psql` | `psql -h 호스트 -p 포트 -U 관리자롤` + 관리자 비밀번호 |
+| 준비 | Rocky는 `postgresql-setup --initdb` 후 `pg_hba.conf`의 127.0.0.1·::1 `ident`를 **`scram-sha-256`으로** 바꿈. `postgresql` 서비스 enable·start, `pg_isready` 대기 | DB 서버 쪽 설정(`pg_hba.conf`, `listen_addresses`, 방화벽)은 **설치기가 하지 않는다** |
+| 앱 접속 | 127.0.0.1:5432 TCP | 지정한 호스트·포트 |
+| `STORAGE_PATH` | `/var/lib/postgresql`(ubuntu), `/var/lib/pgsql`(rocky) | `/var/lib/siren` (DB 디스크가 아님, 8장 저장 공간 한계) |
+
+DB·롤 생성(관리자 권한, 멱등):
+
+1. `siren_db`(소유자 롤, NOLOGIN)와 `siren_app`(LOGIN)이 없으면 만든다. `siren_app`의 비밀번호는 **매번 `ALTER ROLE ... PASSWORD`로 자동 생성한 값으로 맞춘다**.
+2. 관리자가 슈퍼유저가 아니면 `GRANT siren_db TO 관리자` (`SET ROLE`로 소유자 권한을 쓰기 위해).
+3. DB `siren`을 소유자 `siren_db`, UTF8로 만든다(`template0`).
+4. **`REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CREATE ON SCHEMA public TO siren_db`.** 8.13에서 "설치 절차의 한 단계"로 미룬 것이다. 실행 뒤 `has_schema_privilege('public', 'public', 'CREATE')`가 거짓인지 **확인하고, 아니면 설치를 중단**한다(`SECURITY DEFINER` 함수 앞에 끼어들 객체를 아무나 못 만들게 하는 방어가 설치 성공의 조건이다).
+
+스키마 적용은 `init_db.sh`를 쓴다. `SIREN_PSQL` 환경변수로 접속 명령만 바꾼다(local `runuser -u postgres -- psql`, remote `psql -h ... -U ...`. 공백으로 나눠 쓰므로 위에서 검사한 값만 들어간다). 설치는 `ALL`(`01 02 04 05 06 07 08 09 10 11 12 13 14 99`)을 `SET ROLE <소유자>` 아래 `--single-transaction`으로 적용한다. 그다음 앱 롤로 접속해:
+
+- `system_setting`의 `report.font_path`를 번들이 알려 준 글꼴 경로(`pkgs/<os>/FONT_PATH`, 없으면 OS 기본)로 갱신한다. 글꼴 파일이 없으면 경고(PDF 보고서 생성 불가).
+- 이 서버의 인증 로그를 받을 **수집 대상**(`collect_target`, IP 127.0.0.1, `AUTH`, SYSLOG, TCP 514)을 한 줄 등록한다. 이미 같은 대상이 있으면 건너뛴다(9.10).
+
+### 9.5 파일·디렉터리·권한
+
+| 경로 | 소유 | 모드 | 내용 |
+|---|---|---|---|
+| `/opt/siren` | root | 0755 | 프로그램 루트 |
+| `/opt/siren/app`, `venv`, `deploy` | root | 읽기 전용(디렉터리 0755·파일 0644) | 앱, 가상환경, 번들의 deploy. **siren 사용자가 프로그램을 못 바꾼다** |
+| `/opt/siren/app.prev`, `venv.prev` | root | | 업그레이드 직전 버전(한 단계만) |
+| `/etc/siren` | root | 0750 | |
+| `/etc/siren/siren.env` | root:root | **0600** | 설정·`DB_PASSWORD`·`SECRET_KEY`. systemd가 root로 `EnvironmentFile`을 읽어 서비스에 넘기므로 siren 사용자가 파일을 읽을 필요가 없다 |
+| `/etc/siren/install.conf` | root | 0600 | 설치 때 고른 값(비밀 없음): `OS DB_MODE DB_HOST DB_PORT DB_NAME DB_APP_USER DB_OWNER DB_ADMIN_USER SERVER_NAME`. 업그레이드·제거가 읽는다 |
+| `/etc/siren/tls` | root | 0700 | `siren.crt`(0644), `siren.key`(0600) |
+| `/var/lib/siren` | siren:siren | 0750 | siren 홈 |
+| `/var/lib/siren/uploads` | siren:siren | 0700 | 업로드 파일(웹이 쓰고 수집기가 읽고 지운다) |
+| `/var/backups/siren` | root | 0700 | 업그레이드 전 `pg_dump` (`YYYYmmdd_HHMMSS.dump`) |
+| `/root/siren-install.*` | root | 0700 | 설치 중 번들 복사본. 끝나면(실패해도) 지운다 |
+
+- **`siren` 시스템 사용자**: `useradd --system`, 홈 `/var/lib/siren`, 셸 `nologin`. 웹·수집기·파서·탐지기·파티션 타이머가 이 사용자로 돈다.
+- **`safe_dir`**: siren이 쓸 수 있는 디렉터리 안에서 root가 링크를 따라가지 않게, 대상이 **심볼릭 링크면 거부**하고 **없을 때만** 만든다.
+- 앱 복사본에서 `tests`와 `.env`를 한 번 더 지우고, 새 트리를 `root:root`, `u=rwX,go=rX`로 맞춘 뒤 이름만 바꿔(`mv`) 교체한다.
+- **`siren.env` 내용**(설치기가 생성): `SECRET_KEY`(`openssl rand -hex 32`), `FLASK_DEBUG=0`, `APP_PROFILE=prod`, `APP_HOST=127.0.0.1`, `APP_PORT=31345`, `SIREN_WEB_WORKERS`, `SESSION_COOKIE_SECURE=1`, `DB_HOST/PORT/NAME/USER/PASSWORD/OWNER`, `UPLOAD_DIR`, `UPLOAD_MAX_BYTES=52428800`, `SYSLOG_BIND=0.0.0.0`, `SYSLOG_PORT=514`, `SIREN_SYSLOG_ENABLED=1`, `REPORT_FONT_DIRS`, `STORAGE_PATH`. 바꾼 뒤에는 `systemctl restart siren-web siren-collector siren-parser siren-detector`.
+
+### 9.6 systemd 유닛과 하드닝
+
+| 유닛 | 실행 | 비고 |
+|---|---|---|
+| `siren-web` | `gunicorn --bind 127.0.0.1:${APP_PORT} --workers ${SIREN_WEB_WORKERS} --timeout 120 wsgi:app` | `WorkingDirectory=/opt/siren/app/backend` |
+| `siren-collector` | `python -m collector` | **`CAP_NET_BIND_SERVICE`만** (9.9) |
+| `siren-parser` | `python -m parser` | |
+| `siren-detector` | `python -m detector` | 탐지·집계·보관 기간 정리(8장) |
+| `siren-partitions.service` + `.timer` | psql 한 번 실행(`Type=oneshot`) | 9.7 |
+
+공통: `User=siren`, `EnvironmentFile=/etc/siren/siren.env`, `Restart=always`(partitions 제외), `After=network-online.target postgresql.service`. 하드닝(모든 유닛 동일):
+
+| 설정 | 효과 |
+|---|---|
+| `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes` | 권한 상승 차단 |
+| `CapabilityBoundingSet=` (비움), 수집기만 `CAP_NET_BIND_SERVICE` | 쓸 수 있는 권한이 없음 |
+| `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes` | 파일 시스템 읽기 전용, 홈 차단. **쓰기는 `ReadWritePaths=/var/lib/siren/uploads`뿐**(partitions는 없음) |
+| `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname` | 커널·시계·호스트 이름 변경 차단 |
+| `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6` | 소켓 종류 제한 |
+| `RestrictNamespaces`, `RestrictRealtime`, `LockPersonality`, `SystemCallArchitectures=native` | |
+| `UMask=0077`, `ProtectProc=invisible`, `ProcSubset=pid` | 만든 파일은 소유자만, 다른 프로세스 목록 숨김 |
+
+`PrivateDevices`와 `MemoryDenyWriteExecute`는 일부러 **뺐다**. 자체 기록을 `/dev/log`(syslog)로 보내야 하고 확장 모듈과의 호환 문제가 있어서다(유닛 파일 주석). `systemd-analyze security siren-web`으로 노출 점수를 볼 수 있다(실행해 보지 않았다).
+
+### 9.7 파티션 타이머와 `ensure_partitions_ahead()` (`14_ops.sql`)
+
+로그 테이블은 월 파티션이다(8장). 다음 달 파티션이 없으면 월이 바뀔 때 INSERT가 실패하므로 **미리 만들어야 한다.** 기존 `ensure_partitions(int)`는 소유자 전용이라 앱 롤이 못 부른다. 소유자 비밀번호를 서버 설정에 두지 않으려고 14가 래퍼 함수를 연다.
+
+```sql
+CREATE OR REPLACE FUNCTION ensure_partitions_ahead() RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN PERFORM public.ensure_partitions(2); END $$;
+REVOKE EXECUTE ON FUNCTION ensure_partitions_ahead() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ensure_partitions_ahead() TO :"app_role";
+```
+
+- **인자가 없고 개월 수가 2로 고정**이다. 앱 롤이 임의 범위의 파티션을 만들 수 없다. `SECURITY DEFINER`의 `search_path` 고정과 `public.` 한정은 8.12와 같은 원칙이다. `PUBLIC`에서 회수하고 앱 롤에만 `EXECUTE`를 준다.
+- 14는 08(`ensure_partitions`) 다음, 99(권한) 전에 실행하며 여러 번 실행해도 안전하다(`CREATE OR REPLACE`).
+- `siren-partitions.timer`: `OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=10min`, `Persistent=true`(꺼져 있던 동안 놓친 실행은 켜질 때 한 번). 서비스는 `siren` 사용자로 `/usr/bin/psql`을 `sh -c`로 실행해 `SELECT ensure_partitions_ahead()`를 부른다. 비밀번호는 `PGPASSWORD="$$DB_PASSWORD"`(`$$`는 systemd가 아니라 sh가 펼친다)로 환경변수로만 주고 명령줄 인자에는 두지 않는다. 설치 마지막에 한 번 바로 실행하고(실패하면 경고), 이후는 타이머가 한다.
+
+### 9.8 nginx, TLS, 보안 헤더
+
+- **경로**: ubuntu22 `/etc/nginx/sites-available/siren.conf`(+ `sites-enabled` 링크, 기본 `default` 사이트 링크 제거), `/etc/nginx/snippets/siren-headers.conf`. rocky9 `/etc/nginx/conf.d/siren.conf`, `/etc/nginx/siren-headers.conf`. 설치기가 `siren.conf`의 `@SERVER_NAME@ @APP_PORT@ @BODY_MAX@(52m) @HEADERS@`를 채운다.
+- **구성**: 80은 443으로 301. 443은 `ssl http2`, TLS 1.2·1.3, 세션 티켓 끔, `server_tokens off`, `client_max_body_size 52m`(업로드 50MB + multipart 여유). 정적 화면은 `/opt/siren/app/frontend/dist`(`/assets/`는 30일 캐시·immutable, 그 외 SPA는 `index.html` no-cache), `/api/`는 `http://127.0.0.1:31345`로 프록시(`proxy_read_timeout 120s`, `proxy_buffering off`).
+- **프록시 헤더**: `Host $host`(웹 앱의 Origin 검사는 요청 출처와 Host를 비교한다), `X-Real-IP $remote_addr`, **`X-Forwarded-For $remote_addr`**(클라이언트가 보낸 값을 이어 붙이지 않고 **덮어쓴다**), `X-Forwarded-Proto $scheme`.
+- **인증서**: `self`는 `openssl req -x509 -newkey rsa:3072 -sha256 -days 825`, SAN은 `DNS:<서버 이름>`, `IP:<TLS IP 목록>`, `IP:127.0.0.1`. `file`은 가진 인증서·키를 `siren.crt`(0644)·`siren.key`(0600)로 복사한다. 자체 서명이면 브라우저가 경고를 보이므로 신뢰할 CA 인증서로 바꾸는 것은 운영자 일이다(바꾸려면 `/etc/siren/tls/` 교체 후 `systemctl reload nginx`).
+- **보안 헤더(`siren-headers.conf`)**: `Strict-Transport-Security: max-age=31536000`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Content-Security-Policy: default-src 'self'; script-src 'self' <해시>; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`. nginx는 `location`에 `add_header`가 하나라도 있으면 `server`의 것을 물려받지 않으므로 **`add_header`를 쓰는 모든 블록(`/assets/`, `/`)이 같은 파일을 `include`한다.**
+- **CSP 스크립트 해시**: 빌드된 `index.html`에는 테마 깜빡임을 막는 **인라인 스크립트**가 있다(8장). `script-src 'self'`만으로는 막히므로 설치기가 `index.html`에서 `src`가 없는 `<script>` 내용의 `sha256`을 계산해 `@SCRIPT_HASHES@` 자리에 `'sha256-...'`로 넣는다. 해시 문자열은 정규식으로 형식 검사한다. 프런트를 새로 빌드해 인라인 스크립트가 바뀌면 해시도 바뀌므로 **업그레이드 때마다 다시 계산한다.**
+- **SELinux**(Rocky, `getenforce`가 Disabled가 아닐 때): `semanage`가 있으면 포트 31345를 `http_port_t`로, `frontend/dist`를 `httpd_sys_content_t`로, `/etc/siren/tls`를 `cert_t`로 등록하고 `restorecon`한다. 없으면 `setsebool -P httpd_can_network_connect 1`과 `chcon`으로 대신한다(더 넓은 허용이고 `restorecon` 시 라벨이 풀린다는 경고를 낸다).
+- 마지막에 `nginx -t`로 검사하고 `reload`(실패하면 `restart`).
+
+### 9.9 클라이언트 IP, 514 포트
+
+**클라이언트 IP(`backend/wsgi.py`)**: gunicorn은 127.0.0.1에만 열리고 앞단 nginx가 `X-Forwarded-For`를 `$remote_addr`로 덮어쓴다. 그래서 `ProxyFix(app.wsgi_app, x_for=1, x_proto=1)`로 **프록시 1단만 신뢰**한다. 로그인 이력·감사 이력의 클라이언트 IP가 nginx 주소(127.0.0.1)가 아니라 실제 접속자 IP가 된다. 앱 생성(`create_app`)은 `run.py` 한 곳에만 있고 `wsgi.py`는 `from run import app`으로 가져와 감쌀 뿐이다. 개발 서버는 그대로 `python run.py`다.
+
+**514 포트**: 1024 미만 포트는 보통 root만 열 수 있다. 수집기 유닛은 root가 아니라 `siren` 사용자로 돌고, `CapabilityBoundingSet=CAP_NET_BIND_SERVICE`와 `AmbientCapabilities=CAP_NET_BIND_SERVICE`로 **이 하나의 권한만** 받는다. `SYSLOG_PORT=514`, `SYSLOG_BIND=0.0.0.0`이다. 514를 다른 프로그램(rsyslog의 `imudp/imtcp`)이 쓰고 있고 수집기가 꺼져 있으면 설치기가 경고한다. 수집기는 **수집 대상으로 등록한 서버만** 받는다(2장).
+
+### 9.10 rsyslog 규칙 (`/etc/rsyslog.d/90-siren.conf`)
+
+이 서버 자신의 인증 로그(`auth`/`authpriv`)를 수집기(127.0.0.1:514/TCP)로 보내 SIEM이 자기 서버도 감시하게 한다. 수집기가 꺼져 있어도 디스크 큐(`siren_fwd`, 최대 512MB, `saveOnShutdown`, 무한 재시도)에 쌓아 두었다가 다시 보낸다. 수집 대상은 9.4에서 자동 등록한다.
+
+보내는 조건: `$fromhost-ip == "127.0.0.1"` **그리고** `$programname != "siren"` **그리고** facility가 auth/authpriv.
+
+- **`$fromhost-ip == 127.0.0.1`**: rsyslog가 원격 수신을 켜고 있어도 **다른 호스트가 보낸 줄을 "이 서버의 로그"로 수집기에 넘기지 않는다.** 원격 서버는 수집 대상으로 따로 등록해 수집기에 직접 보낸다.
+- **`$programname != "siren"`**: SIEM 자체 이벤트는 syslog가 아니라 **파서가 DB(`login_history`, `admin_audit_log`)에서 직접 만든다**(3.9). 로컬 사용자가 `logger -t siren`으로 SIEM 이벤트를 위조하지 못하게 이 이름의 줄은 보내지 않는다.
+
+설치기는 `rsyslogd -N1`로 문법을 검사하고(실패 시 경고) `rsyslog`를 재시작한다.
+
+### 9.11 방화벽
+
+`SIREN_OPEN_FIREWALL=yes`(기본)이고 **켜진 방화벽이 있을 때만** 연다(처음 설치 때만, 업그레이드는 건드리지 않는다).
+
+- ufw(`Status: active`): `80/tcp 443/tcp 514/tcp 514/udp`
+- firewalld(실행 중): `http`, `https`, `514/tcp`, `514/udp` (`--permanent` 후 `--reload`)
+- 둘 다 아니면 "켜진 방화벽 없음"으로 건너뜀
+
+514를 모든 곳에 여는 것이 부담이면 `no`로 하고 직접 송신 서버 주소만 허용한다. **gunicorn 포트(31345)는 127.0.0.1에만 열려** 방화벽에서 열 필요가 없다. 제거(`uninstall.sh`)는 방화벽 규칙을 되돌리지 않는다.
+
+### 9.12 업그레이드
+
+```
+root@server:~/siren-0.124-ubuntu22# ./install.sh --upgrade
+```
+
+새 번들을 풀고 그 안의 `install.sh --upgrade`를 실행한다. `/etc/siren/install.conf`가 없으면 거부한다. 처음 설치 때 남긴 값을 읽고 **형식을 다시 검사**하며, 앱 DB 비밀번호는 `siren.env`에서 읽는다. 질문은 원격 DB 관리자 비밀번호뿐이다(local은 `runuser`로 postgres).
+
+1. 번들 검증(9.3)과 패키지 설치(새 의존성이 있을 수 있어 매번 한다)
+2. **서비스 중지**(`siren-partitions.timer`와 네 서비스)
+3. **DB 백업**: 관리자 권한 `pg_dump -Fc` → `/var/backups/siren/<시각>.dump`. 실패하면 파일을 지우고 **서비스를 다시 시작한 뒤 중단**한다.
+4. **프로그램 교체**: 새 `app.new`·`venv.new`를 만들고(`pip --no-index`) 이전 것을 `app.prev`·`venv.prev`로 옮긴 뒤 교체한다. `deploy`도 새것으로 바꾼다.
+5. **SQL 재적용**: `init_db.sh <DB> --rerun` → `RERUN=(06 07 08 09 10 11 12 13 14 99)`. **01·02·04·05는 `CREATE TABLE`이라 처음 설치 때만** 적용한다. 따라서 이 파일들이 만든 테이블을 바꾸는 변경은 **새 번호의 멱등 SQL 파일**로 추가하고 `ALL`과 `RERUN`에 넣어야 한다(01·02·04·05는 수정해도 업그레이드에 반영되지 않는다).
+6. nginx(CSP 해시 재계산)·rsyslog 설정과 systemd 유닛을 다시 설치하고 서비스를 **시작**한다. 인증서·방화벽·`siren.env`·글꼴 설정·수집 대상·첫 관리자는 **건드리지 않는다.**
+7. 설치 확인(9.14).
+
+**실패하면**: 프로그램을 교체한 뒤 서비스를 시작하기 전까지 오류가 나면 `app.prev`·`venv.prev`를 되돌리고 서비스를 다시 시작한다. 이때 **DB는 되돌리지 않는다**(SQL이 일부 적용됐을 수 있다). 복원은 백업으로 수동으로 한다.
+
+```
+root@server:~# systemctl stop siren-web siren-collector siren-parser siren-detector siren-partitions.timer
+root@server:~# runuser -u postgres -- pg_restore --clean --if-exists -d siren /var/backups/siren/<시각>.dump     # local 예시. 먼저 복원 연습을 해 보라
+```
+
+`--upgrade`는 새 `siren.env` 키를 **추가하지 않는다**(새 버전이 새 환경변수를 요구하면 직접 추가). 백업 파일은 자동으로 지워지지 않으므로 오래된 것은 운영자가 정리한다.
+
+### 9.13 제거 (`/opt/siren/deploy/uninstall.sh`)
+
+| 명령 | 지우는 것 | 남기는 것 |
+|---|---|---|
+| `uninstall.sh` | 서비스·타이머 등록 해제와 유닛 파일, nginx·rsyslog 설정, SELinux 정책 항목, `/opt/siren` 전체 | DB·롤, `/etc/siren`, `/var/lib/siren`, `/var/backups/siren`, 사용자 `siren`, OS 패키지, 방화벽 규칙. 다시 설치하면 이어서 쓴다 |
+| `uninstall.sh --purge` | 위 + **DB·앱 롤·소유자 롤, `/etc/siren`(설정·인증서), `/var/lib/siren`(업로드), `/var/backups/siren`(DB 백업), 사용자·그룹 `siren`** | OS 패키지(PostgreSQL·nginx 등), 방화벽 규칙 |
+
+`--purge`는 **터미널에서만** 실행되고, 지울 목록을 보여 준 뒤 **DB 이름을 그대로 입력**해야 진행한다(되돌릴 수 없다). DB 삭제는 접속 중인 세션을 끊고 `DROP DATABASE`, `DROP ROLE`을 한다. 원격 DB면 관리자 비밀번호를 묻거나 `SIREN_DB_ADMIN_PASSWORD`를 읽는다. 삭제에 실패하면 경고하고 직접 지우라고 안내한다. **백업 디렉터리까지 지우므로** 필요한 백업은 먼저 옮긴다.
+
+### 9.14 설치 확인
+
+설치와 업그레이드 끝에 자동으로 확인하고, 하나라도 실패하면 종료 코드가 1이다(설치 자체는 되어 있다).
+
+1. `siren-web siren-collector siren-parser siren-detector nginx rsyslog`가 `active`인가
+2. `curl -k https://127.0.0.1/api/health`의 응답에 `"ok"`가 있는가
+3. **`logger -p authpriv.notice -t siren-install <토큰>`으로 시험 로그를 보내고, 20초 안에 `raw_log`에 그 토큰이 들어왔는가.** rsyslog 규칙 → 수집기 → DB가 이어지는 것을 끝에서 끝까지 본다.
+
+마지막에 웹 주소, Syslog 포트, DB, 설정·인증서·백업 위치, 로그 보는 명령(`journalctl -u siren-web -u siren-collector -u siren-parser -u siren-detector`)을 출력한다.
+
+**Python 3.11과 ReDoS 검사(`services/rules.py`)**: rocky9는 Python 3.11이라 정규식에 **원자 그룹 `(?>...)`** 이 생겼다(3.10은 문법 오류). 5.9의 검사는 `sre_parse` 트리를 걸어 중첩 반복을 찾는데, 원자 그룹(`ATOMIC_GROUP`)은 값 자체가 하위 패턴이라 들여다보지 않으면 `(?>(a+)+b)`를 놓친다. `_children`과 `_ambiguous_branch`가 원자 그룹을 하위 패턴으로 따라가게 했고, 자가 확인(`python -m services.rules`)에 `(?>(a+)+b)`, `((?>a|a))*`를 3.11 이상에서 추가했다(`hasattr`로 3.10은 건너뜀).
+
+### 9.15 알려진 한계와 확인하지 못한 것
+
+#### 알려진 한계 (부록 C.9에도 모았다)
+
+1. **로컬 syslog 위조**: 이 서버의 로컬 사용자는 누구나 `logger`나 127.0.0.1:514로 가짜 인증 로그를 보낼 수 있다. rsyslog 규칙은 원격에서 온 줄과 `siren` 이름의 줄은 막지만 로컬 사용자 자체는 막지 못한다. **SIEM 서버에는 관리자만 로그인하게 한다.**
+2. **웹 워커가 여러 개면(`SIREN_WEB_WORKERS` 기본 2) 프로세스 메모리 상태가 워커마다 따로다**: 가짜 잠금, 비밀번호 변경 오입력 카운터, 동시 실행 상한(대시보드·보고서), 화면 캐시(부록 C.0). 동시 상한은 워커 수만큼 늘고, 오입력·잠금 카운터는 워커마다 센다. 엄격히 하려면 워커를 1로 하거나 DB·공유 저장소로 옮긴다. 수집기·파서·탐지기는 프로세스 하나로 돈다(수집기는 같은 포트를 열므로 여러 개 불가).
+3. **DB 서버의 `log_statement`가 `all`(또는 `ddl`)이면** 설치 때 실행하는 `ALTER ROLE ... PASSWORD '...'`가 **서버 로그에 앱 롤 비밀번호를 평문으로 남길 수 있다.** 명령줄에는 없지만 SQL 문 자체가 기록되기 때문이다. 설치 동안만 `log_statement`를 `none`으로 하거나 설치 뒤 로그를 정리하고 비밀번호를 바꾼다. remote DB는 DB 관리자의 설정이다.
+4. 업그레이드 실패 때 롤백은 **프로그램만**이다. DB는 백업에서 수동 복원이고, nginx·rsyslog·systemd 설정은 되돌리지 않는다(새 `deploy/` 기준으로 이미 교체됨). 서비스를 시작한 뒤 확인 단계에서 실패해도 자동으로 되돌리지 않는다.
+5. 업그레이드는 `siren.env`·인증서·방화벽을 바꾸지 않는다. 앱 롤 비밀번호·`SECRET_KEY`·인증서 교체는 수동이다.
+6. wheel 고정 목록은 `이름==버전`이며 pip의 해시 검증(`--require-hashes`)을 쓰지 않는다. 무결성은 `SHA256SUMS`와 별도 경로 해시가 담당한다. 번들 `MANIFEST`는 기록용이다.
+7. 빌드 VM 한 대에서 OS 하나만 만든다(빌드 스크립트는 rocky9를 Rocky·RHEL·Alma 9에서 허용하지만 설치기는 Rocky 9(`ID=rocky`)만 받는다). 패키지는 빌드 시점의 최신 버전이라 번들을 다시 만들면 달라질 수 있다.
+8. 자체 서명 인증서는 825일이다. 만료 알림은 없다.
+
+#### 확인하지 못한 것
+
+이 장은 코드를 읽고 쓴 것이다. 개발 VM(Ubuntu)에서 아래를 실행해 본 결과는 없다. 하나씩 확인해 결과를 이 절에 적는다.
+
+- 깨끗한 Ubuntu 22.04·Rocky 9 VM에서 번들 **빌드**(특히 Rocky의 `dnf download --alldeps`, `rpm -K`, 모듈 스트림) → 오프라인 **설치**(처음부터 끝까지)
+- Rocky의 `postgresql-setup --initdb`·`pg_hba.conf` 수정, SELinux enforcing에서의 nginx 프록시·정적 파일 라벨, firewalld
+- remote DB 모드(비슈퍼유저 관리자 포함), 자체 서명 아닌 인증서(`file`) 모드
+- `--upgrade`(백업·교체·`--rerun`·실패 롤백), `uninstall.sh`와 `--purge`
+- 브라우저에서 CSP가 막는 것이 없는지(인라인 스크립트 해시), `ProxyFix`로 로그인 이력의 IP가 실제 접속자 IP인지
+- 파티션 타이머가 월이 바뀌기 전에 다음 달 파티션을 만드는지, 하드닝 옵션이 각 배포판의 systemd 버전에서 모두 받아들여지는지
+- 웹 워커 2개일 때 위 한계 2의 실제 동작
 
 ---
 
@@ -3504,3 +3846,13 @@ user@vm:~$ sudo -u postgres psql -d siren_db -c "REVOKE CREATE ON SCHEMA public 
 12. **`public` 스키마 CREATE 회수는 스키마 소유자가 따로 실행해야 한다**(13은 소유자일 때만 직접 한다). 안 하면 `public`에 임의 객체를 만들 수 있는 롤이 정리 함수 이름 앞에 객체를 끼워 넣을 여지가 남는다(함수의 `search_path` 고정·`public.` 한정이 1차 방어다).
 13. **테마 라이트·시스템은 CSS 변수로 구현되어 있어 새 화면이 색을 하드코딩하면 테마가 깨진다.** 외부 글꼴을 쓰지 않으므로 글꼴은 시스템 글꼴이다. 목록 칼럼 설정은 로그 조회의 정규화 이벤트 탭에만 적용된다.
 14. **테스트**: `tests/test_settings.py`, `test_settings2.py`, `test_selfwatch.py`. 전체 pytest **1009 passed·4 skipped (실패 1건은 시험 가정 수정 후 재실행 통과, xfail 1건은 이후 수정)**(전달받은 결과). pytest는 `SIREN_SYSLOG_ENABLED=0`으로 실행한다(3.11). 화면(`SettingsPage.jsx`, 테마)의 동작은 눌러 보며 확인하지 않았다.
+
+### C.9 설치·배포 (9장)
+
+1. **로컬 syslog 위조**: 로컬 사용자는 `logger`나 127.0.0.1:514로 가짜 인증 로그를 보낼 수 있다(rsyslog 규칙은 원격에서 온 줄과 `siren` 프로그램 이름의 줄만 막는다). SIEM 서버에는 관리자만 로그인하게 한다.
+2. **웹 워커가 여러 개(기본 2)면** 화면 캐시, 가짜 잠금, 비밀번호 오입력 카운터, 동시 실행 상한이 워커마다 따로다(C.0).
+3. **DB `log_statement`가 `all`(또는 `ddl`)이면** 설치 때의 `ALTER ROLE ... PASSWORD`가 DB 서버 로그에 남을 수 있다.
+4. 업그레이드 롤백은 프로그램만이다(DB는 백업에서 수동 복원, nginx·rsyslog·systemd 설정은 되돌리지 않음). 서비스를 시작한 뒤의 확인 실패는 롤백하지 않는다.
+5. 01·02·04·05는 처음 설치 때만 적용된다. 이 테이블을 바꾸려면 새 번호의 멱등 SQL을 `ALL`·`RERUN`에 추가한다.
+6. 업그레이드는 `siren.env`·인증서·방화벽을 바꾸지 않는다. wheel 고정 목록에 해시 검증(`--require-hashes`)은 없다.
+7. 실제 깨끗한 Ubuntu·Rocky VM에서의 빌드·설치·업그레이드·제거는 확인하지 않았다(9.15).

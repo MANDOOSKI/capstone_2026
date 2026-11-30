@@ -2,6 +2,7 @@
 캐시 · 경보 정책 THRESHOLD 효과 · 화면 설정 경합 · 보관 기간 정리(월 경계 · DEFAULT 파티션 · 연결된 위협 · 잠금) ·
 감사 가림 · 이력 · 상태."""
 import json
+import os
 import threading
 import time as _time
 from datetime import datetime, timedelta, timezone
@@ -804,7 +805,7 @@ def test_status_boundaries_and_setting_effect(db, app, mk_user, override):
         s = {x['service_code']: x for x in vw.get('/api/system/status').json['services']}
         assert s['ZT_A']['healthy'] is False and s['ZT_A']['stale'] is True
         r = vw.get('/api/system/status').json
-        assert r['stale_sec'] == 30 and {'WEB', 'DATABASE'} <= set(s) and r['version'] == '0.122'
+        assert r['stale_sec'] == 30 and {'WEB', 'DATABASE'} <= set(s) and r["version"] == open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")).read().strip()
         assert app.test_client().get('/api/system/status').status_code == 401
     finally:
         db.execute("DELETE FROM service_status WHERE service_code LIKE 'ZT_%%'")

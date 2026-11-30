@@ -1,0 +1,10 @@
+[Unit]
+Description=SIREN SIEM 다음 달 파티션 미리 만들기 (매일)
+
+[Timer]
+OnCalendar=*-*-* 01:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
