@@ -93,6 +93,8 @@ class Config:
     SELFLOG_QUEUE_MAX = int(os.environ.get('SELFLOG_QUEUE_MAX', '1000'))
     # 로그 조회 목록 쿼리 시간 상한(ms). 넘으면 400 (기간을 줄이거나 조건 추가 안내)
     LOGS_QUERY_TIMEOUT_MS = int(os.environ.get('LOGS_QUERY_TIMEOUT_MS', '5000'))
+    # 보고서 PDF 글꼴(system_setting report.font_path)이 있어도 되는 디렉터리 (콜론 구분, 실제 경로 기준)
+    REPORT_FONT_DIRS = os.environ.get('REPORT_FONT_DIRS', '/usr/share/fonts:/usr/local/share/fonts')
     # SIEM 자체 기록용 내부 수집 대상 이름의 기본값. 실제 값은 system_setting parse.self_target_name (없을 때만 이 값)
     SELF_TARGET_NAME_DEFAULT = 'SIEM 자체 기록'
 

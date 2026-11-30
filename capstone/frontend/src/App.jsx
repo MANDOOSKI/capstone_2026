@@ -142,7 +142,8 @@ export default function App() {
           </div>
         </div>
         <nav className="nav" aria-label="주 메뉴">
-          {MENU.map(([k, label]) => (
+          {/* VIEWER 는 보고서 API 가 모두 403 → 메뉴 숨김 */}
+          {MENU.filter(([k]) => !(k === 'reports' && me?.role === 'VIEWER')).map(([k, label]) => (
             <a key={k} href={'#' + k} className={k === key ? 'on' : undefined}
                aria-current={k === key ? 'page' : undefined}>
               {label}

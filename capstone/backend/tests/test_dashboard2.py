@@ -23,6 +23,17 @@ def floor_h(t=None):
 
 
 @pytest.fixture(autouse=True)
+def _away_from_hour_boundary():
+    """정각 30초 안이면 정각이 지나길 기다렸다가 시작한다. 시험 중간에 정각을 넘으면 24h · 7d 창과 '현재 시각 칸'이 밀려
+    전후 비교가 어긋난다 (정각 경계 자체의 동작은 이벤트 시각으로 직접 만든 시험들이 검증한다)."""
+    import time as _t
+    n = now_utc()
+    left = 3600 - (n.minute * 60 + n.second + n.microsecond / 1e6)
+    if left < 30:
+        _t.sleep(left + 1)
+
+
+@pytest.fixture(autouse=True)
 def _no_cache(override):
     """결과 캐시(dashboard.cache_sec)가 있어도 데이터를 바꾼 뒤 바로 다시 읽을 수 있게 끈다."""
     override('dashboard.cache_sec', 0)
@@ -34,6 +45,7 @@ def statc(stat, db):
     yield
     db.execute("DELETE FROM stat_event_hourly WHERE bucket_hour >= now() - interval '10 days'")
     db.execute("DELETE FROM stat_raw_hourly WHERE bucket_hour >= now() - interval '10 days'")
+    db.execute('DELETE FROM stat_hour_state')               # 집계 행을 지웠으니 처리 이력도 지운다 (남으면 다른 테스트가 0건으로 센다)
 
 
 # 집계 처리 위치(내부 구현)에 닿는 코드는 아래 세 도우미에만 둔다. 집계 방식이 바뀌면 여기만 고친다.

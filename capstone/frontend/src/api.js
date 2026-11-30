@@ -11,19 +11,46 @@ export async function api(path, { method = 'GET', body, background = false, form
   const res = await fetch('/api' + path, { method, headers, body })
   if (res.status === 204) return null
   const data = await res.json().catch(() => ({}))
+  if (!res.ok) fail(res, data, path)
+  return data
+}
+
+// 오류 응답 공통 처리: 401 이면 로그인 화면으로 보내고, 서버 메시지(error)로 예외를 던진다
+function fail(res, data, path) {
   if (res.status === 401 && path !== '/auth/login') {
     const hash = location.hash.slice(1)
     if (hash && hash !== 'login') setSession('returnTo', hash)
     if (data.error) setSession('loginMessage', data.error)
     location.hash = 'login'
   }
-  if (!res.ok) {
-    const err = new Error(data.error ?? '요청에 실패했습니다')
-    err.status = res.status
-    err.problems = data.problems
-    throw err
+  const err = new Error(data.error ?? '요청에 실패했습니다')
+  err.status = res.status
+  err.problems = data.problems
+  throw err
+}
+
+// 파일 응답을 받아 저장한다 (보고서). 오류는 api()와 같게 JSON 메시지로 던진다
+export async function download(path, { method = 'GET', body } = {}) {
+  const init = { method, headers: { 'Content-Type': 'application/json' } }
+  if (method !== 'GET') init.body = JSON.stringify(body ?? {})
+  const res = await fetch('/api' + path, init)
+  if (!res.ok) fail(res, await res.json().catch(() => ({})), path)
+  const blob = await res.blob()
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = filenameOf(res.headers.get('Content-Disposition')) ?? 'report'
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+// Content-Disposition: filename*=UTF-8''… 우선, 없으면 filename="…"
+function filenameOf(cd) {
+  if (!cd) return null
+  const star = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(cd)
+  if (star) {
+    try { return decodeURIComponent(star[1].trim().replace(/^"|"$/g, '')) } catch { /* filename 으로 */ }
   }
-  return data
+  return /filename\s*=\s*"?([^";]+)"?/i.exec(cd)?.[1]?.trim() ?? null
 }
 
 // sessionStorage 읽고 지우기 (로그인 화면 안내 메시지, 복귀 경로)

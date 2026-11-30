@@ -15,6 +15,7 @@ from routes.alert import bp as alert_bp
 from routes.code import bp as code_bp
 from routes.analysis import bp as analysis_bp
 from routes.dashboard import bp as dashboard_bp, register_cli as register_dashboard_cli
+from routes.report import bp as report_bp
 
 FRONTEND_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'frontend', 'dist'))
 
@@ -41,6 +42,8 @@ def create_app():
     # 6. 통합 대시보드
     app.register_blueprint(dashboard_bp)
     register_dashboard_cli(app)
+    # 7. 보고서 관리
+    app.register_blueprint(report_bp)
     if app.config['APP_PROFILE'] == 'dev':
         from routes.dev_detect import bp as dev_detect_bp
         app.register_blueprint(dev_detect_bp)

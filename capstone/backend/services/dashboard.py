@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from database.db import connect, jsonb
 from . import settings
-from .common import KST, SEVERITIES, ApiError, can_see_raw, current_user, iso, now_utc, truncate
+from .common import KST, SEVERITIES, ApiError, ConcurrencyLimit, can_see_raw, current_user, iso, now_utc, truncate
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ PERIODS = {"1h": "1H", "24h": "24H", "7d": "7D"}   # API 값 → user_preference
 WIDGET_KEYS = ("collect", "events", "trend", "severity_ratio", "attack_types", "top_ips", "recent_threats", "recent_alerts")
 DEFAULT_PERIOD = "24h"
 # 설정이 없거나 형식 오류일 때 쓰는 값 (11_dashboard.sql 시드와 같게)
-DEFAULTS = {"dashboard.refresh_sec": 30, "dashboard.refresh_min_sec": 10, "dashboard.stat_backfill_hours": 168,
+DEFAULTS = {"dashboard.refresh_sec": 30, "dashboard.refresh_min_sec": 10, "dashboard.stat_backfill_hours": 9600,
             "dashboard.stat_lag_sec": 120, "dashboard.stat_timeout_ms": 5000, "dashboard.recent_limit": 10,
             "dashboard.top_limit": 5, "dashboard.stat_hours_per_tick": 2, "dashboard.stat_tick_budget_ms": 3000,
             "dashboard.stat_max_failures": 3, "dashboard.stat_retry_sec": 60, "dashboard.stat_dirty_margin_sec": 600,
@@ -69,6 +69,16 @@ def _aggregate(conn, bucket):
         """, (bucket,))
 
 
+def data_start(conn):
+    """가장 오래된 원본(정규화 이벤트 event_time · 원본 로그 received_at)의 정시. 없으면 None.
+    각 파티션 인덱스의 첫 값만 읽어 싸다. 이보다 앞 시각은 원본이 없어 집계 없이도 0 이다."""
+    t = conn.execute("SELECT least((SELECT min(event_time) FROM normalized_event), "
+                     "(SELECT min(received_at) FROM raw_log)) AS t").fetchone()["t"]
+    return None if t is None else _floor_hour(t)
+
+
+# ponytail: 로그 보관 기간 정리(영역 8)가 원본 파티션을 지울 때 같은 시각 이전의 stat_event_hourly · stat_raw_hourly ·
+# stat_hour_state 행도 여기(집계 모듈)에 함수 하나로 지운다. 지금은 정리 없음 (행 수 = 시각 수 × 조합, 400일이면 작다)
 def _lock(conn, wait=False):
     """집계기 · rebuild 공용 세션 advisory lock (dashboard.stat_lock_key). 시각마다 커밋하므로 트랜잭션 잠금이 아니다."""
     key = _setting(conn, "dashboard.stat_lock_key")
@@ -132,7 +142,10 @@ def aggregate_pending(conn, stop=None):
             log.info("대시보드 집계: 늦게 들어온 이벤트가 있어 다시 집계할 시각이 생김")
         conn.commit()
         last_ready = _floor_hour(now - timedelta(seconds=_setting(conn, "dashboard.stat_lag_sec"))) - HOUR
+        # Q5 a: 보관 기간 전체(기본 400일)를 집계하되 가장 오래된 원본보다 앞 시각은 만들지 않는다 (빈 상태 행 방지)
         oldest = _floor_hour(now) - HOUR * _setting(conn, "dashboard.stat_backfill_hours")
+        first = data_start(conn)
+        oldest = max(oldest, first) if first is not None else last_ready + HOUR   # 원본이 없으면 할 일 없음
         todo = [r["h"] for r in conn.execute(
             """
             SELECT h FROM generate_series(%s::timestamptz, %s::timestamptz, interval '1 hour') h
@@ -245,53 +258,18 @@ def _live_union(select, column, ranges, group, pre_args=()):
     return " UNION ALL ".join(parts), args
 
 
-# 결과 캐시 (기간 · 계정 가림 여부별, dashboard.cache_sec 초). 프로세스 안 공유
-_cache, _cache_lock = {}, threading.Lock()
-# 동시 계산 수 (dashboard.max_concurrent). AUTH_MAX_CONCURRENT 와 같은 방식이고 상한은 설정에서 매번 읽는다
-_running, _running_lock = [0], threading.Lock()
+# ───────────── 범위 집계 (대시보드 · 보고서 공용, [start, end)) ─────────────
+
+def split(conn, start, end, unit=HOUR):
+    """(집계를 쓸 시각 목록, 원본에서 셀 구간 목록). 보고서도 이 결과를 아래 함수들에 넘긴다."""
+    return _split(conn, start, end, unit)
 
 
-def get(conn, period):
-    """캐시 → 동시 계산 상한 → 계산. 상한을 넘으면 429."""
-    if period not in PERIODS:
-        raise ApiError.bad_request("기간은 1h, 24h, 7d 중 하나입니다.")
-    show = can_see_raw(conn)
-    key = (period, show)
-    with _cache_lock:
-        hit = _cache.get(key)
-        if hit is not None and hit[0] > time.monotonic():
-            return hit[1]
-    limit = _setting(conn, "dashboard.max_concurrent")
-    with _running_lock:
-        if _running[0] >= limit:
-            raise ApiError(429, "대시보드 요청이 많습니다. 잠시 후 다시 시도하세요.")
-        _running[0] += 1
-    try:
-        result = _compute(conn, period, show)
-    finally:
-        with _running_lock:
-            _running[0] -= 1
-    with _cache_lock:
-        _cache[key] = (time.monotonic() + _setting(conn, "dashboard.cache_sec"), result)
-    return result
-
-
-def clear_cache():
-    with _cache_lock:
-        _cache.clear()
-
-
-def _compute(conn, period, show):
-    now = now_utc()
-    start, end, unit = _window(period, now)
-    hours, ranges = _split(conn, start, end, unit)
-    from routes.collect_target import self_target_name   # 내부 대상(SIEM 자체 기록) 이름
-    hidden = self_target_name(conn)
-    top, recent = _setting(conn, "dashboard.top_limit"), _setting(conn, "dashboard.recent_limit")
-
-    # 수집 건수 (대상별, 수집 화면처럼 삭제 · 내부 대상 제외)
+def target_counts(conn, split, hidden, limit=None):
+    """수집 건수 (대상별, 수집 화면처럼 삭제 · 내부 대상 제외). split = split(...) 결과."""
+    hours, ranges = split
     live_raw, raw_args = _live_union("SELECT target_id, count(*) AS n FROM raw_log", "received_at", ranges, "target_id")
-    by_target = conn.execute(
+    return conn.execute(
         f"""
         SELECT t.target_id, t.name, coalesce(sum(x.n), 0)::bigint AS count
           FROM collect_target t
@@ -299,12 +277,15 @@ def _compute(conn, period, show):
                       WHERE bucket_hour = ANY(%s) GROUP BY target_id
                      {"UNION ALL " + live_raw if ranges else ""}) x ON x.target_id = t.target_id
          WHERE t.deleted_at IS NULL AND t.name <> %s
-         GROUP BY t.target_id, t.name ORDER BY count DESC, t.target_id
-        """, [hours, *raw_args, hidden]).fetchall()
+         GROUP BY t.target_id, t.name ORDER BY count DESC, t.target_id LIMIT %s
+        """, [hours, *raw_args, hidden, limit]).fetchall()
 
-    # 이벤트: (등급, 유형, 시각칸) 별 건수를 집계 + 실시간으로 모은다
-    trunc, pre = ("date_bin('5 minutes', event_time, %s::timestamptz)", (start,)) if unit != HOUR \
-        else ("date_trunc('hour', event_time)", ())
+
+def event_counts(conn, start, unit, split):
+    """이벤트: (등급 · 유형 · 시각칸) 별 건수를 집계 + 실시간으로 모아 (등급별, 시각칸별, 유형별) dict 로.
+    등급 NONE(미부여)은 전체(시각칸 · 유형)에만 들어간다. 5분 단위는 start 기준 칸."""
+    hours, ranges = split
+    trunc, pre = ("date_bin('5 minutes', event_time, %s::timestamptz)", (start,)) if unit != HOUR         else ("date_trunc('hour', event_time)", ())
     live_ev, ev_args = _live_union(
         f"SELECT coalesce(severity, 'NONE') AS severity, event_type_code, {trunc} AS bucket, count(*) AS n "
         "FROM normalized_event", "event_time", ranges, "1, 2, 3", pre)
@@ -319,38 +300,105 @@ def _compute(conn, period, show):
     by_sev = {s: 0 for s in SEVERITIES}
     by_bucket, by_type = {}, {}
     for r in rows:
-        if r["severity"] in by_sev:   # NONE(미부여)은 전체 건수에만
+        if r["severity"] in by_sev:
             by_sev[r["severity"]] += r["n"]
         by_bucket[r["bucket"]] = by_bucket.get(r["bucket"], 0) + r["n"]
         by_type[r["event_type_code"]] = by_type.get(r["event_type_code"], 0) + r["n"]
-    points, t = [], start
-    while t <= end:
-        points.append({"t": _kst_iso(t), "count": by_bucket.get(t, 0)})
-        t += unit
-    daily = None
-    if period == "7d":
-        days = {}
-        for p in points:
-            d = p["t"][:10]
-            days[d] = days.get(d, 0) + p["count"]
-        daily = [{"t": f"{d}T00:00:00+09:00", "count": n} for d, n in days.items()]
+    return by_sev, by_bucket, by_type
 
-    # 공격 유형: event_type.attack_type 매핑 (NULL 은 '공격 통계 제외' — 04 주석의 정의)
+
+def attack_counts(conn, by_type, top):
+    """공격 유형: event_type.attack_type 매핑 (NULL 은 '공격 통계 제외' — 04 주석의 정의)."""
     types = {r["event_type_code"]: r["attack_type"] for r in
              conn.execute("SELECT event_type_code, attack_type FROM event_type WHERE attack_type IS NOT NULL")}
     attacks = {}
     for code, n in by_type.items():
         if code in types:
             attacks[types[code]] = attacks.get(types[code], 0) + n
-    attack_types = [{"attack_type": a, "name": a, "count": n}
-                    for a, n in sorted(attacks.items(), key=lambda x: (-x[1], x[0]))[:top]]
+    return [{"attack_type": a, "name": a, "count": n}
+            for a, n in sorted(attacks.items(), key=lambda x: (-x[1], x[0]))[:top]]
 
-    top_ips = conn.execute(
+
+def top_source_ips(conn, start, end, top):
+    """위협 이벤트의 출발지 IP 상위 (탐지 시각 기준)."""
+    return conn.execute(
         """
         SELECT host(source_ip) AS source_ip, count(*) AS count FROM threat_event
          WHERE detected_at >= %s AND detected_at < %s AND source_ip IS NOT NULL
          GROUP BY source_ip ORDER BY count(*) DESC, threat_event.source_ip LIMIT %s   -- inet 순 (별칭은 문자열)
         """, (start, end, top)).fetchall()
+
+
+def threat_severity_counts(conn, start, end):
+    """위협 이벤트 등급별 건수 (탐지 시각 기준). 대시보드에는 없고 보고서가 쓴다."""
+    out = {s: 0 for s in SEVERITIES}
+    for r in conn.execute("SELECT severity, count(*) AS n FROM threat_event WHERE detected_at >= %s AND detected_at < %s "
+                          "GROUP BY severity", (start, end)):
+        out[r["severity"]] = r["n"]
+    return out
+
+
+def daily(points):
+    """시간 칸 → KST 날짜별 합 (7d 화면 · 주간 · 월간 보고서)."""
+    days = {}
+    for p in points:
+        d = p["t"][:10]
+        days[d] = days.get(d, 0) + p["count"]
+    return [{"t": f"{d}T00:00:00+09:00", "count": n} for d, n in days.items()]
+
+
+def hourly_points(start, end, unit, by_bucket, inclusive=True):
+    """start 부터 unit 칸마다 건수 (빈 칸은 0). inclusive: end 가 칸 시작이면 그 칸도 (대시보드 현재 칸)."""
+    points, t = [], start
+    while t < end or (inclusive and t == end):
+        points.append({"t": _kst_iso(t), "count": by_bucket.get(t, 0)})
+        t += unit
+    return points
+
+
+# 결과 캐시 (기간 · 계정 가림 여부별, dashboard.cache_sec 초). 프로세스 안 공유
+_cache, _cache_lock = {}, threading.Lock()
+# 동시 계산 수 (dashboard.max_concurrent). 상한은 설정에서 매번 읽는다
+_running = ConcurrencyLimit("대시보드 요청이 많습니다. 잠시 후 다시 시도하세요.")
+
+
+def get(conn, period):
+    """캐시 → 동시 계산 상한 → 계산. 상한을 넘으면 429."""
+    if period not in PERIODS:
+        raise ApiError.bad_request("기간은 1h, 24h, 7d 중 하나입니다.")
+    show = can_see_raw(conn)
+    key = (period, show)
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+    with _running.slot(_setting(conn, "dashboard.max_concurrent")):
+        result = _compute(conn, period, show)
+    with _cache_lock:
+        _cache[key] = (time.monotonic() + _setting(conn, "dashboard.cache_sec"), result)
+    return result
+
+
+def clear_cache():
+    with _cache_lock:
+        _cache.clear()
+
+
+def _compute(conn, period, show):
+    now = now_utc()
+    start, end, unit = _window(period, now)
+    from routes.collect_target import self_target_name   # 내부 대상(SIEM 자체 기록) 이름
+    hidden = self_target_name(conn)
+    top, recent = _setting(conn, "dashboard.top_limit"), _setting(conn, "dashboard.recent_limit")
+
+    split = _split(conn, start, end, unit)
+    by_target = target_counts(conn, split, hidden)
+    by_sev, by_bucket, by_type = event_counts(conn, start, unit, split)
+    points = hourly_points(start, end, unit, by_bucket)
+    trend_daily = daily(points) if period == "7d" else None
+
+    attack_types = attack_counts(conn, by_type, top)
+    top_ips = top_source_ips(conn, start, end, top)
 
     threats = conn.execute(
         """
@@ -391,7 +439,7 @@ def _compute(conn, period, show):
         "collect": {"total": sum(r["count"] for r in by_target), "by_target": by_target},
         "events": {"total": sum(by_bucket.values()), "by_severity": by_sev},
         "trend": {"unit": "5m" if unit != HOUR else "1h", "points": points},
-        "trend_daily": daily,
+        "trend_daily": trend_daily,
         "attack_types": attack_types,
         "top_ips": top_ips,
         "recent_threats": recent_threats,

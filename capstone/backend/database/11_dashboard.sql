@@ -58,7 +58,7 @@ CREATE INDEX IF NOT EXISTS ix_raw_log_received ON raw_log (received_at);
 INSERT INTO system_setting (setting_key, setting_value, description) VALUES
     ('dashboard.refresh_sec',         '30',   '대시보드 자동 새로 고침 주기(초). dashboard.refresh_min_sec 보다 작으면 최소값 사용'),
     ('dashboard.refresh_min_sec',     '10',   '대시보드 자동 새로 고침 최소 주기(초)'),
-    ('dashboard.stat_backfill_hours', '168',  '시간별 집계가 밀렸을 때(탐지기 중지 등) 거슬러 올라가 채우는 최대 시간(시간)'),
+    ('dashboard.stat_backfill_hours', '9600', '시간별 집계를 거슬러 올라가 채우는 최대 시간(시간). 기본 400일 = 로그 보관 기간 전체 (Q5 a)'),
     ('dashboard.stat_lag_sec',        '120',  '정각이 지나고 이 초가 지난 뒤 직전 시간을 집계 (늦게 커밋되는 이벤트 포함)'),
     ('dashboard.stat_timeout_ms',     '5000', '시간별 집계 쿼리 1건 시간 상한(ms). 넘으면 이번 회차를 건너뛰고 다음에 다시'),
     ('dashboard.recent_limit',        '10',   '대시보드 최근 위협 · 최근 경보 표시 건수'),
@@ -73,3 +73,9 @@ INSERT INTO system_setting (setting_key, setting_value, description) VALUES
     ('dashboard.cache_sec',           '10',   '대시보드 결과 캐시 시간(초). 기간 · 계정 가림 여부별로 프로세스 안에서 공유'),
     ('dashboard.max_concurrent',      '4',    '대시보드 동시 계산 최대 수(프로세스당). 넘으면 429')
 ON CONFLICT (setting_key) DO NOTHING;
+
+-- Q5 a: 예전 기본값(168시간)을 그대로 쓰는 DB 만 400일로 (관리자가 바꾼 값은 유지)
+UPDATE system_setting
+   SET setting_value = '9600',
+       description = '시간별 집계를 거슬러 올라가 채우는 최대 시간(시간). 기본 400일 = 로그 보관 기간 전체 (Q5 a)'
+ WHERE setting_key = 'dashboard.stat_backfill_hours' AND setting_value = '168'::jsonb;

@@ -8,3 +8,5 @@ argon2-cffi>=23.1
 croniter>=2.0
 # 관리자 정규식(탐지 · 파싱 규칙) 실행 시간 제한 (timeout=)
 regex>=2023.0
+# PDF 보고서 (영역 7)
+fpdf2>=2.8

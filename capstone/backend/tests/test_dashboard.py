@@ -27,6 +27,36 @@ def as_role(app, mk_user, role):
 
 
 @pytest.fixture(autouse=True)
+def _away_from_hour_boundary():
+    """정각 30초 안이면 정각이 지나길 기다렸다가 시작한다 (test_dashboard2.py 와 같음). 시험 중간에 정각을 넘으면
+    24h · 7d 창과 '현재 시각 칸'이 밀려 전후 비교가 어긋난다."""
+    import time as _t
+    n = now_utc()
+    left = 3600 - (n.minute * 60 + n.second + n.microsecond / 1e6)
+    if left < 30:
+        _t.sleep(left + 1)
+
+
+def put(db, t, at, created_ago=3600, **kw):
+    """원본 로그 + 정규화 이벤트 1건. created_ago: 만든 시각을 과거로 (늦은 이벤트로 잡히지 않게)."""
+    raw = mk_raw(db, t, 'e ' + uid(), received_at=at)
+    e = mk_event(db, t, raw, event_time=at, **kw)
+    if created_ago:
+        db.execute('UPDATE normalized_event SET created_at = now() - make_interval(secs => %s) '
+                   'WHERE event_id = %s AND event_time = %s', (created_ago, e['event_id'], e['event_time']))
+    return e
+
+
+def stat_n(db, target_id, bucket):
+    return db.execute('SELECT coalesce(sum(event_count), 0)::int AS n FROM stat_event_hourly '
+                      'WHERE target_id = %s AND bucket_hour = %s', (target_id, bucket)).fetchone()['n']
+
+
+def norm(d):
+    return {k: d[k] for k in ('collect', 'events', 'trend', 'attack_types')}
+
+
+@pytest.fixture(autouse=True)
 def _no_cache(override):
     """결과 캐시를 끈다 (데이터를 바꾼 뒤 바로 다시 읽음)."""
     override('dashboard.cache_sec', 0)
@@ -90,40 +120,26 @@ def test_counts_across_stat_and_live_boundary(stat, db, app, mk_user):
     t = mk_target(db, active=False)
     now = now_utc()
     past = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
-    before = snap(ad)
     for at in (past + timedelta(minutes=10), past + timedelta(minutes=50)):
-        raw = mk_raw(db, t, 'p ' + uid(), received_at=at)
-        mk_event(db, t, raw, event_time=at, severity='HIGH')               # ssh_auth_failed → SSH 반복 인증 시도
-    raw = mk_raw(db, t, 'n ' + uid(), received_at=now)
-    mk_event(db, t, raw, event_type='ssh_login_success', event_time=now)  # 등급 없음 → 전체 건수에만
-    mk_event(db, t, raw, event_time=now, severity='LOW')
+        put(db, t, at, severity='HIGH')                                    # ssh_auth_failed → SSH 반복 인증 시도
+    put(db, t, now, created_ago=0, event_type='ssh_login_success')         # 등급 없음 → 전체 건수에만
+    put(db, t, now, created_ago=0, severity='LOW')
 
-    def check(d):
-        assert target_count(d, t['target_id']) == 3
-        assert d['events']['total'] - before['events']['total'] == 4
-        sev = {k: d['events']['by_severity'][k] - before['events']['by_severity'][k] for k in ('HIGH', 'LOW', 'INFO')}
-        assert sev == {'HIGH': 2, 'LOW': 1, 'INFO': 0}
-        assert attack(d, 'SSH 반복 인증 시도') - attack(before, 'SSH 반복 인증 시도') == 3
-        assert point(d, past) - point(before, past) == 2
-        assert d['collect']['total'] - before['collect']['total'] == 3
-
-    live = snap(ad)                       # 처리 위치 없음 → 전부 원본 실시간
-    check(live)
+    live = snap(ad)                       # 집계 상태 없음 → 전부 원본 실시간
+    assert target_count(live, t['target_id']) == 4
     assert aggregate(app) == 3            # 백필 3시간 (끝난 시각만)
-    rows = db.execute('SELECT sum(event_count) AS n FROM stat_event_hourly WHERE target_id = %s AND bucket_hour = %s',
-                      (t['target_id'], past)).fetchone()['n']
-    assert rows == 2
+    assert stat_n(db, t['target_id'], past) == 2
+    state = db.execute('SELECT bucket_hour FROM stat_hour_state WHERE aggregated_at IS NOT NULL ORDER BY 1').fetchall()
+    assert [r['bucket_hour'] for r in state] == [past - timedelta(hours=1), past, past + timedelta(hours=1)]
     after = snap(ad)                      # 지난 시각은 집계, 현재 시각은 실시간 — 같은 결과 (두 번 세지 않음)
-    check(after)
-    assert after['events']['total'] == live['events']['total']
+    assert norm(after) == norm(live)
 
 
 @needs_tables
 def test_aggregation_idempotent_and_backfill(stat, db, app):
     t = mk_target(db, active=False)
     past = now_utc().replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
-    raw = mk_raw(db, t, 'b ' + uid(), received_at=past + timedelta(minutes=5))
-    mk_event(db, t, raw, event_time=past + timedelta(minutes=5), severity='MEDIUM')
+    put(db, t, past + timedelta(minutes=5), severity='MEDIUM')
     assert aggregate(app) == 3
     state = db.execute('SELECT bucket_hour FROM stat_hour_state WHERE aggregated_at IS NOT NULL ORDER BY 1').fetchall()
     assert [r['bucket_hour'] for r in state] == [past - timedelta(hours=2), past - timedelta(hours=1), past]
@@ -217,7 +233,7 @@ def test_internal_target_excluded(db, app, mk_user):
     mk_raw(db, {'target_id': row['target_id'], 'log_type_code': row['log_type_code'], 'ip': '127.0.0.1'}, 'self ' + uid())
     after = snap(an)
     assert all(x['name'] != name for x in after['collect']['by_target'])
-    assert after['collect']['total'] == before['collect']['total']
+    assert after['collect']['total'] == before['collect']['total'] == sum(x['count'] for x in after['collect']['by_target'])
 
 
 def test_limit_time_applied(app, mk_user, monkeypatch):
@@ -268,6 +284,9 @@ def test_failing_hour_does_not_block_others(stat, override, db, app, mk_user, mo
     override('dashboard.stat_retry_sec', 0)
     ad, _ = as_role(app, mk_user, 'ADMIN')
     bad = now_utc().replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+    t = mk_target(db, active=False)
+    put(db, t, bad + timedelta(minutes=5), severity='HIGH')
+    put(db, t, bad + timedelta(hours=1, minutes=5), severity='LOW')
     live = snap(ad)
     real = dashboard._aggregate
 
@@ -282,30 +301,31 @@ def test_failing_hour_does_not_block_others(stat, override, db, app, mk_user, mo
     row = db.execute('SELECT * FROM stat_hour_state WHERE bucket_hour = %s', (bad,)).fetchone()
     assert row['aggregated_at'] is None and row['fail_count'] == int(setting('dashboard.stat_max_failures'))
     assert 'division by zero' in row['last_error']
+    assert stat_n(db, t['target_id'], bad) == 0 and stat_n(db, t['target_id'], bad + timedelta(hours=1)) == 1
     after = snap(ad)                       # 실패한 시각은 원본에서 센다 → 값이 같다
-    assert after['events']['total'] == live['events']['total']
-    assert after['trend']['points'][:-1] == live['trend']['points'][:-1]
+    assert norm(after) == norm(live)
 
 
 @needs_tables
 def test_late_event_reaggregated(stat, override, db, app, mk_user):
-    override('dashboard.stat_dirty_margin_sec', 0)   # 집계 뒤에 만든 이벤트만 늦은 이벤트로 본다
+    override('dashboard.stat_dirty_margin_sec', 0)   # 집계 뒤에 만든 이벤트만 늦은 이벤트로 본다 (stat 과 같음, 명시)
     ad, _ = as_role(app, mk_user, 'ADMIN')
     t = mk_target(db, active=False)
     past = now_utc().replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
     assert aggregate(app) == 3
     before = snap(ad)
     at = past + timedelta(minutes=30)      # 이미 집계된 시각의 이벤트가 지금 들어옴 (옛 로그 업로드 등)
-    mk_event(db, t, mk_raw(db, t, 'late ' + uid()), event_time=at, severity='HIGH')
-    assert snap(ad)['events']['total'] == before['events']['total']   # 다시 집계 전: 그 시각은 집계값
+    put(db, t, at, created_ago=0, severity='HIGH')   # 만든 시각 = 지금 (늦은 이벤트)
+    assert norm(snap(ad))['events'] == norm(before)['events']   # 다시 집계 전: 그 시각은 집계값
+    assert stat_n(db, t['target_id'], past) == 0
     state = {r['bucket_hour']: r for r in db.execute('SELECT * FROM stat_hour_state').fetchall()}
     first_at = state[past]['aggregated_at']
     assert aggregate(app) == 1             # 늦은 이벤트를 찾아 그 시각만 다시
     again = {r['bucket_hour']: r for r in db.execute('SELECT * FROM stat_hour_state').fetchall()}
     assert again[past]['aggregated_at'] > first_at and again[past]['dirty_seen_at'] is not None
     assert all(again[h]['aggregated_at'] == state[h]['aggregated_at'] for h in state if h != past)
+    assert stat_n(db, t['target_id'], past) == 1
     after = snap(ad)
-    assert after['events']['total'] - before['events']['total'] == 1
     assert point(after, past) - point(before, past) == 1
     assert aggregate(app) == 0             # 같은 이벤트로 다시 되돌리지 않음
 
@@ -359,3 +379,18 @@ def test_viewer_alert_title_masked(env, db, cfg, app, mk_user):
     v = next(x for x in snap(vw)['recent_alerts'] if x['alert_id'] == a['alert_id'])
     assert a['title'] and a['title_masked'] is False and a['rule_name']
     assert v['title'] is None and v['title_masked'] is True and v['rule_name'] == a['rule_name']
+
+
+@needs_tables
+def test_backfill_starts_at_oldest_data(stat, override, db, app, monkeypatch):
+    """Q5 a: 백필 한도가 커도(400일) 가장 오래된 원본보다 앞 시각은 집계 · 상태 행을 만들지 않는다."""
+    override('dashboard.stat_backfill_hours', 9600)
+    override('dashboard.stat_hours_per_tick', 2)
+    floor = now_utc().replace(minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(dashboard, 'data_start', lambda conn: floor - timedelta(hours=3))
+    assert aggregate(app) == 2 and aggregate(app) == 1 and aggregate(app) == 0   # 회차당 2시각 상한 그대로
+    rows = [r['bucket_hour'] for r in db.execute('SELECT bucket_hour FROM stat_hour_state ORDER BY 1').fetchall()]
+    assert rows == [floor - timedelta(hours=h) for h in (3, 2, 1)]
+    monkeypatch.setattr(dashboard, 'data_start', lambda conn: None)              # 원본이 없으면 할 일 없음
+    db.execute('DELETE FROM stat_hour_state')
+    assert aggregate(app) == 0

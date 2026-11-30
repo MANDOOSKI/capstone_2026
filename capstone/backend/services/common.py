@@ -1,6 +1,8 @@
 """공통: 오류 응답, 위험 등급, 시간대, 현재 사용자(인증 테이블 연계), 관리자 작업 이력."""
 import hashlib
 import re
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -254,3 +256,26 @@ def timed(fn, text, timeout):
     """admin_regex 패턴의 match · search · fullmatch 호출. timeout(초)을 넘으면 TimeoutError.
     timeout 이 0 · None 이면 제한 없이 호출한다."""
     return fn(text, timeout=timeout) if timeout else fn(text)
+
+
+# ───────────── 프로세스 안 동시 실행 상한 (대시보드 · 보고서) ─────────────
+
+class ConcurrencyLimit:
+    """AUTH_MAX_CONCURRENT 와 같은 방식이고 상한은 호출마다 받는다 (설정 변경이 바로 반영). 넘치면 ApiError(429)."""
+
+    def __init__(self, message):
+        self.message = message
+        self._n = 0
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def slot(self, limit):
+        with self._lock:
+            if self._n >= limit:
+                raise ApiError(429, self.message)
+            self._n += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._n -= 1
