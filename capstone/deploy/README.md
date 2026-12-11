@@ -56,9 +56,20 @@ sudo ./install.sh --upgrade
 ```
 
 서비스 중지 → DB 관리자 권한으로 `pg_dump` 백업(`/var/backups/siren/<시각>.dump`) → 프로그램 · 가상환경 교체
-(이전 것은 `*.prev`) → 다시 실행해도 안전한 SQL(06–14, 99)만 적용 → 시작. 교체 뒤 실패하면 이전 프로그램으로 되돌리고
+(이전 것은 `*.prev`) → 다시 실행해도 안전한 SQL(06–15, 99)만 적용 → 시작. 교체 뒤 실패하면 이전 프로그램으로 되돌리고
 서비스를 다시 시작합니다 (DB 는 백업에서 수동 복원). 01 · 02 · 04 · 05 는 처음 설치 때만 적용됩니다.
 그 파일의 테이블을 바꾸는 변경은 새 번호의 SQL 파일(멱등)로 추가해야 합니다.
+
+## IDS(Suricata) 경보 받기
+
+`15_suricata.sql` 이 파싱 규칙 `Suricata 경보` 와 탐지 규칙 `IDS 고위험 경보` · `IDS 경보 반복` 을 넣습니다 (설치 · 업그레이드 때 자동 적용).
+센서 쪽은 경보를 Syslog 한 줄로 **센서 → SIEM 한 방향(TCP 514)** 으로 보냅니다. SIEM 이 센서에 접속하지 않습니다.
+
+1. Suricata `outputs` 의 `- syslog:` 를 `enabled: yes`, `facility: local5` 로 (eve.json 은 쓰지 않음)
+2. 센서 rsyslog: `local5.* action(type="omfwd" target="<SIEM IP>" port="514" protocol="tcp" queue.type="LinkedList" queue.filename="siren_fwd" queue.saveOnShutdown="on" action.resumeRetryCount="-1")`
+3. SIEM 웹 **수집 대상** 에 센서 IP(보내는 쪽)를 SYSLOG / TCP / 514 로 등록. 미등록 IP 는 받지 않습니다.
+
+자세한 내용은 `docs/SIEM_기술명세.md` 9.16.
 
 ## 제거
 

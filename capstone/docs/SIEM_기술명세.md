@@ -120,11 +120,13 @@ flowchart LR
 | 11 | `11_dashboard.sql` | 영역 6: `user_preference`, `stat_event_hourly`, `stat_raw_hourly`, `ix_raw_log_received`, `dashboard.*` 설정값 7개 (01, 02, 04, 06, 08 다음, 99 앞) | 가능 |
 | 12 | `12_report.sql` | 영역 7: `report`(TB_24), `ix_report_created`, `report.*` 설정값 6개 (01, 06 다음, 99 앞) | 가능 |
 | 13 | `13_settings.sql` | 영역 8: `system_setting` 검증 메타데이터 열·값(88개 키)과 보정, 새 설정 12개, `setting_pending_change`, 이벤트 유형 `siren_retention_reduce`·탐지 규칙, `user_preference` 테마 제약, 정리 함수(`purge_check_cutoff`·`purge_targets`·`purge_drop_partition`·`purge_default_batch`, 시험용 `create_month_partition`; `SECURITY DEFINER`), 앱 롤 `EXECUTE` 권한(psql 변수 `app_role` 필요) (01~12 다음, 99 앞) | 가능 |
+| 14 | `14_ops.sql` | 설치·운영: `ensure_partitions_ahead()`(파티션 타이머, 9.7) | 가능 |
+| 15 | `15_suricata.sql` | IDS 연동: 이벤트 유형 `ids_alert`, 파싱 규칙 `Suricata 경보`, 탐지 규칙 `IDS 고위험 경보`·`IDS 경보 반복` (04, 05, 08 다음, 99 앞. 9.16) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 13 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 13 14 15 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
@@ -1212,6 +1214,7 @@ flowchart LR
 | `siren_logout` | SIEM 로그아웃 | AUTH | - | - | INFO |
 | `siren_admin_action` | SIEM 관리자 작업 | AUTH | - | - | INFO |
 | `siren_retention_reduce` | SIEM 로그 보관 기간 단축 예약 | AUTH | 감사 기능 무력화 | T1070 | HIGH |
+| `ids_alert` | IDS 경보 (Suricata) | NETWORK | IDS 탐지 | - | LOW (15, 9.16) |
 
 기존(04) 유형은 비어 있는 값만 채운다(화면에서 바꾼 값은 유지): `ssh_auth_failed`(SSH 반복 인증 시도, T1110, LOW), `ssh_login_success`(T1078, INFO), `sudo_exec`(권한 상승, T1548.003, LOW), `user_created`(계정 생성, T1136, MEDIUM), `user_deleted`(계정 삭제, T1531, MEDIUM), `usermod`(계정 권한 변경, T1098, MEDIUM), `auditd_stopped`(감사 기능 무력화, T1562.001, HIGH), `audit_rule_changed`(T1562.001, MEDIUM), `http_403`(웹 경로 탐색, T1595.003, LOW).
 
@@ -1245,6 +1248,7 @@ flowchart LR
 | 72 | 웹 접근 403 (업로드 원문) | `http_403` | NULL(업로드 전용) | |
 | 73 | 웹 접근 (업로드 원문) | `http_access` | NULL(업로드 전용) | |
 | 80 | SIEM 자체 기록 (siren) | (원문에서) `siren_{event}` | `siren` | **비활성·무시**(category `SIEM_AUDIT`, 3.9) |
+| 90 | Suricata 경보 (15) | `ids_alert` | `suricata` | `src_ip`→source_ip, `dst_ip`→dest_ip, `dst_port`→dest_port. sid·signature·classification·`ids_priority`·proto는 `extra` (9.16) |
 | 32000 | Syslog 기본 (헤더만) | `syslog_generic` | `.{0,128}` | 마지막 안전망 |
 
 웹 접근 로그를 syslog로 보낼 때는 program 이름이 `nginx`/`apache2`/`httpd`여야 규칙에 맞는다. 파일로 올린 접근 로그는 72·73(program NULL)이 받는다.
@@ -1254,6 +1258,8 @@ flowchart LR
 #### 탐지 규칙 시드
 
 08은 영역 5의 `detection_rule`에 `SIEM 로그인 반복 실패`를 넣는다(같은 이름이 있으면 넣지 않음): 방식 `THRESHOLD`, 로그 유형 AUTH, 이벤트 유형 `siren_login_failed`, 출발지 IP별, 5분(300초) 안에 10회, 등급 HIGH, 억제 600초, T1110.
+
+15는 IDS 경보용 탐지 규칙 2개를 같은 방식으로 넣는다(9.16): `IDS 고위험 경보`(CONDITION, `extra.ids_priority` ∈ {1, 2}, HIGH, 억제 300초), `IDS 경보 반복`(THRESHOLD, 출발지 IP별 5분 안에 10회, CRITICAL, 억제 600초).
 
 ### 3.6 시각 처리 (Q4, Q12)
 
@@ -3295,7 +3301,7 @@ DB·롤 생성(관리자 권한, 멱등):
 3. DB `siren`을 소유자 `siren_db`, UTF8로 만든다(`template0`).
 4. **`REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CREATE ON SCHEMA public TO siren_db`.** 8.13에서 "설치 절차의 한 단계"로 미룬 것이다. 실행 뒤 `has_schema_privilege('public', 'public', 'CREATE')`가 거짓인지 **확인하고, 아니면 설치를 중단**한다(`SECURITY DEFINER` 함수 앞에 끼어들 객체를 아무나 못 만들게 하는 방어가 설치 성공의 조건이다).
 
-스키마 적용은 `init_db.sh`를 쓴다. `SIREN_PSQL` 환경변수로 접속 명령만 바꾼다(local `runuser -u postgres -- psql`, remote `psql -h ... -U ...`. 공백으로 나눠 쓰므로 위에서 검사한 값만 들어간다). 설치는 `ALL`(`01 02 04 05 06 07 08 09 10 11 12 13 14 99`)을 `SET ROLE <소유자>` 아래 `--single-transaction`으로 적용한다. 그다음 앱 롤로 접속해:
+스키마 적용은 `init_db.sh`를 쓴다. `SIREN_PSQL` 환경변수로 접속 명령만 바꾼다(local `runuser -u postgres -- psql`, remote `psql -h ... -U ...`. 공백으로 나눠 쓰므로 위에서 검사한 값만 들어간다). 설치는 `ALL`(`01 02 04 05 06 07 08 09 10 11 12 13 14 15 99`)을 `SET ROLE <소유자>` 아래 `--single-transaction`으로 적용한다. 그다음 앱 롤로 접속해:
 
 - `system_setting`의 `report.font_path`를 번들이 알려 준 글꼴 경로(`pkgs/<os>/FONT_PATH`, 없으면 OS 기본)로 갱신한다. 글꼴 파일이 없으면 경고(PDF 보고서 생성 불가).
 - 이 서버의 인증 로그를 받을 **수집 대상**(`collect_target`, IP 127.0.0.1, `AUTH`, SYSLOG, TCP 514)을 한 줄 등록한다. 이미 같은 대상이 있으면 건너뛴다(9.10).
@@ -3411,7 +3417,7 @@ root@server:~/siren-0.124-ubuntu22# ./install.sh --upgrade
 2. **서비스 중지**(`siren-partitions.timer`와 네 서비스)
 3. **DB 백업**: 관리자 권한 `pg_dump -Fc` → `/var/backups/siren/<시각>.dump`. 실패하면 파일을 지우고 **서비스를 다시 시작한 뒤 중단**한다.
 4. **프로그램 교체**: 새 `app.new`·`venv.new`를 만들고(`pip --no-index`) 이전 것을 `app.prev`·`venv.prev`로 옮긴 뒤 교체한다. `deploy`도 새것으로 바꾼다.
-5. **SQL 재적용**: `init_db.sh <DB> --rerun` → `RERUN=(06 07 08 09 10 11 12 13 14 99)`. **01·02·04·05는 `CREATE TABLE`이라 처음 설치 때만** 적용한다. 따라서 이 파일들이 만든 테이블을 바꾸는 변경은 **새 번호의 멱등 SQL 파일**로 추가하고 `ALL`과 `RERUN`에 넣어야 한다(01·02·04·05는 수정해도 업그레이드에 반영되지 않는다).
+5. **SQL 재적용**: `init_db.sh <DB> --rerun` → `RERUN=(06 07 08 09 10 11 12 13 14 15 99)`. **01·02·04·05는 `CREATE TABLE`이라 처음 설치 때만** 적용한다. 따라서 이 파일들이 만든 테이블을 바꾸는 변경은 **새 번호의 멱등 SQL 파일**로 추가하고 `ALL`과 `RERUN`에 넣어야 한다(01·02·04·05는 수정해도 업그레이드에 반영되지 않는다).
 6. nginx(CSP 해시 재계산)·rsyslog 설정과 systemd 유닛을 다시 설치하고 서비스를 **시작**한다. 인증서·방화벽·`siren.env`·글꼴 설정·수집 대상·첫 관리자는 **건드리지 않는다.**
 7. 설치 확인(9.14).
 
@@ -3469,6 +3475,50 @@ root@server:~# runuser -u postgres -- pg_restore --clean --if-exists -d siren /v
 - 브라우저에서 CSP가 막는 것이 없는지(인라인 스크립트 해시), `ProxyFix`로 로그인 이력의 IP가 실제 접속자 IP인지
 - 파티션 타이머가 월이 바뀌기 전에 다음 달 파티션을 만드는지, 하드닝 옵션이 각 배포판의 systemd 버전에서 모두 받아들여지는지
 - 웹 워커 2개일 때 위 한계 2의 실제 동작
+
+### 9.16 IDS(Suricata) 경보 연동 (`15_suricata.sql`)
+
+경계에 둔 IDS 센서(Suricata)의 경보를 SIEM이 받아 정규화·탐지한다. **Python 코드는 바꾸지 않았다.** 파싱 규칙·이벤트 유형·탐지 규칙은 DB 데이터이므로 멱등 SQL 파일 하나(15)로 넣고 `ALL`·`RERUN`에 추가했다. 파서·탐지기는 규칙을 주기적으로 다시 읽으므로(`parse.rule_refresh_sec` 30초) 적용 뒤 재시작이 필요 없다.
+
+**구성(망분리)**: 센서는 감시 인터페이스(IP 없음, 무차별 모드)로 트래픽을 보고, 경보는 **관리 인터페이스로 센서 → SIEM 한 방향(push)** 으로만 보낸다. SIEM이 센서에 접속(pull)하지 않으므로 경계 장비에 열린 포트가 없고, 일방향 전송 장비와도 맞는다. 방화벽은 `센서 → SIEM:514/TCP` 하나만 허용한다.
+
+```
+[공격망] 공격자 ──▶ 보호 대상(HOME_NET)
+              │ 미러링(무차별 모드, IP 없음)
+        [Suricata 센서] ── 관리망, syslog TCP 한 방향 ──▶ [SIEM 수집기 514]
+```
+
+**센서 설정**
+
+1. `/etc/suricata/suricata.yaml`: `af-packet`의 `interface`를 감시 인터페이스로, `HOME_NET`을 보호 대상으로, `default-rule-path`를 `suricata-update`가 받는 `/var/lib/suricata/rules`로 둔다. 경보 출력은 `outputs`의 `- syslog:`(경보 한 줄)를 `enabled: yes`, `facility: local5`로 켠다. **`eve.json`(JSON)은 쓰지 않는다**: 파서는 정규식과 `key=value`만 풀고 JSON은 풀지 않는다.
+2. `/etc/rsyslog.d/60-ids-siren.conf`: `local5.* action(type="omfwd" target="<SIEM 관리망 IP>" port="514" protocol="tcp" queue.type="LinkedList" queue.filename="siren_fwd" queue.saveOnShutdown="on" action.resumeRetryCount="-1")`. 디스크 큐로 SIEM이 잠시 꺼져도 잃지 않는다.
+3. SIEM 웹 **수집 대상**에 센서의 **관리망 IP**(syslog를 보내는 출발지 IP)를 SYSLOG/TCP/514로 등록한다. 미등록 IP의 TCP 연결은 받자마자 끊는다(2장 `TcpServer._admit`).
+
+**파싱 규칙 `Suricata 경보`**(priority 90, program `suricata`, category `IDS_ALERT`, 로그 유형 NETWORK). 받는 줄:
+
+```
+suricata[13478]: [1:2001219:20] ET SCAN Potential SSH Scan [Classification: Attempted Information Leak] [Priority: 2] {TCP} 192.168.99.1:56037 -> 192.168.99.20:22
+```
+
+| 그룹 | 저장 위치 | 비고 |
+|---|---|---|
+| `src_ip`·`dst_ip`·`dst_port` | `source_ip`·`dest_ip`·`dest_port` | 포트 없는 경보(ICMP 등)는 `dest_port` NULL. IPv6는 마지막 `:숫자`를 포트로 본다 |
+| `gid`·`sid`·`rev`·`signature`·`classification`·`ids_priority`·`proto`·`src_port` | `extra` | `[Classification: …]`이 없는 경보도 받는다 |
+
+형식이 다른 `suricata` 줄(시작 메시지 등)은 match가 안 맞아 `Syslog 기본`(`syslog_generic`)이 받는다. 경보 모양(`[gid:sid:rev] `로 시작)인데 나머지가 맞지 않으면 `MISSING_FIELD`로 실패해 파싱 오류 화면에 남는다.
+
+**탐지 규칙**(같은 이름이 있으면 넣지 않음 = 화면에서 바꾼 값 유지)
+
+| 이름 | 방식 | 조건 | 등급 | 억제 |
+|---|---|---|---|---|
+| IDS 고위험 경보 | CONDITION | `extra.ids_priority` ∈ {`1`, `2`} | HIGH | 300초 |
+| IDS 경보 반복 | THRESHOLD | 출발지 IP별 300초 안에 10회 | CRITICAL | 600초 |
+
+Suricata `Priority`는 1이 가장 높다. 3(정보성)은 이벤트로만 남고 반복 규칙에만 센다.
+
+**다른 IDS·보안 장비를 붙일 때**: 로그 형식이 다르면 같은 방식으로 새 번호의 멱등 SQL 파일에 이벤트 유형·파싱 규칙(필요하면 탐지 규칙)을 넣는다. 파싱 규칙 관리 화면은 없다(3.4 Q3). Snort 3 `alert_syslog`는 줄 모양이 비슷하지만 이 규칙의 program은 `suricata`뿐이라 맞추지 않았다.
+
+**검증(2026-12-11)**: 개발 VM 구성(공격망 호스트 전용 #1, 센서 ips_test, SIEM siren_vm)에서 공격망 호스트 → 보호 대상 SSH 반복 접속에 Suricata 6.0.4가 `ET SCAN Potential SSH Scan`(sid 2001219)을 냈고, rsyslog가 TCP로 SIEM 514에 연결을 유지했다(등록된 IP라 끊기지 않음). 실제 경보 3줄과 ICMP·IPv6·다른 program·깨진 줄을 `parser.engine`에 넣어 위 표대로 나뉘는 것을 확인했다(`tests/test_parse_suricata.py`와 같은 내용). `pytest`(`siren_test`)와 15를 적용한 DB에서 탐지 규칙이 위협 이벤트를 만드는지는 아직 확인하지 못했다.
 
 ---
 
