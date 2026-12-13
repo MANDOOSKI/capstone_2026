@@ -1888,7 +1888,7 @@ flowchart LR
 
 조건은 `{"field": ..., "op": ..., "value": ...}`다.
 
-- **field**: `event_type_code`, `log_type_code`, `target_id`, `source_ip`, `dest_ip`, `dest_port`, `user_account`, `host_name`, `event_time`, 또는 `extra.<키>`(정규화 이벤트의 `extra`). 값은 모두 문자열로 비교한다(`dest_port`, `target_id`는 숫자를 문자열로). 없는 값은 일치하지 않는다.
+- **field**: `event_type_code`, `log_type_code`, `target_id`, `source_ip`, `dest_ip`, `dest_port`, `user_account`, `host_name`, `event_time`, `message`, 또는 `extra.<키>`(정규화 이벤트의 `extra`). 값은 모두 문자열로 비교한다(`dest_port`, `target_id`는 숫자를 문자열로). 없는 값은 일치하지 않는다.
 
 | op | 뜻 | value |
 |---|---|---|
@@ -1900,8 +1900,14 @@ flowchart LR
 | `hour_between`, `hour_not_between` | `event_time`의 **KST 시(0–23)**가 범위 안/밖. 반열림: `"9-18"` = 09:00~17:59 | `"a-b"` (0 ≤ 시작 < 끝 ≤ 24) |
 
 - `event_time`은 시각 범위 연산자로만 비교할 수 있고, 시각 범위 연산자는 `event_time`에만 쓴다.
+- **`message`(1.2)**: 로그 원문 한 줄(`raw_log.raw_message`, Syslog 헤더 포함)이다. `contains`, `regex`로만 비교하며, 예외 필드로는 쓸 수 없다.
+  - 파싱 규칙이 없어 `Syslog 기본 (헤더만)`이 받은 로그도 내용으로 탐지할 수 있다.
+  - 이벤트 유형 없이 원문 조건만으로도 규칙을 만들 수 있다.
+  - 원문 조건이 있는 활성 규칙이 있을 때만 탐지기가 원문을 함께 읽는다. 정규화 이벤트마다 `raw_log`를 PK(`raw_log_id`, `received_at`)로 한 건씩 찾는다.
+  - 관측값에는 원문 앞 200글자만 남는다. 계정과 같은 민감 필드로 보아 VIEWER에게는 가린다.
+  - 원문 전체와 어느 서버(수집 대상·호스트)에서 언제 나온 로그인지는 위협 상세의 관련 로그에서 본다.
 - 이벤트 유형·로그 유형 제한은 조건과 **함께** 맞아야 한다. 그다음 **예외**에 하나라도 걸리면 제외한다.
-- **예외(`exceptions`)**: 필드 → 값 목록. 필드 값이 목록 중 하나와 같으면 탐지에서 뺀다. `source_ip`, `dest_ip`는 CIDR(`192.0.2.0/28`)도 쓸 수 있다. `event_time`은 쓸 수 없다.
+- **예외(`exceptions`)**: 필드 → 값 목록. 필드 값이 목록 중 하나와 같으면 탐지에서 뺀다. `source_ip`, `dest_ip`는 CIDR(`192.0.2.0/28`)도 쓸 수 있다. `event_time`, `message`는 쓸 수 없다.
 - 시각은 UTC로 저장하고 시 판단만 KST로 한다.
 - **실행 때 규칙을 건너뛰는 경우**: `regex` 조건의 값이 문자열이 아니거나 비어 있으면(빈 정규식은 모든 값에 맞아 탐지가 열려 버린다), 길이가 `detect.regex_max_len`을 넘으면(등록 뒤 설정이 줄었거나 DB에 직접 넣은 규칙), 위험 정규식이면 그 규칙을 건너뛰고 로그에 남긴다.
 

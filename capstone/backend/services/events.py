@@ -8,9 +8,14 @@ COLUMNS = """
     host(source_ip) AS source_ip, host(dest_ip) AS dest_ip, dest_port, user_account, host_name,
     severity, extra
 """
+# 탐지 조건 필드 message 용 원문. 파티션 키(received_at)까지 맞춰 PK 로 한 건만 찾는다
+MESSAGE_COLUMN = """,
+    (SELECT r.raw_message FROM raw_log r
+      WHERE r.raw_log_id = normalized_event.raw_log_id AND r.received_at = normalized_event.raw_received_at) AS message
+"""
 
 
-def find_after(conn, last_event_id, limit, lag_sec=0):
+def find_after(conn, last_event_id, limit, lag_sec=0, with_message=False):
     """탐지 엔진: 마지막 처리 ID 이후의 신규 이벤트 (event_id 는 단일 시퀀스라 파티션과 무관하게 증가).
 
     영역5 보강 M3: 번호는 INSERT 때 받지만 커밋은 늦을 수 있어, 더 큰 번호를 먼저 처리하면 낮은 번호를 영영 건너뛴다.
@@ -20,7 +25,7 @@ def find_after(conn, last_event_id, limit, lag_sec=0):
     xid 비교는 age()(현재 xid 기준 모듈러 거리)로 해 32비트 xid 랩어라운드에도 맞다 (xid8 → xid 는 하위 32비트).
     """
     rows = conn.execute(
-        f"""SELECT {COLUMNS},
+        f"""SELECT {COLUMNS}{MESSAGE_COLUMN if with_message else ""},
                    created_at < now() - make_interval(secs => %s)
                    AND (age(xmin) > age((pg_snapshot_xmin(pg_current_snapshot())::text::numeric %% 4294967296)::text::xid)
                         OR age(xmin) < 0) AS ready  -- 2^31 xid 넘게 오래된 행은 age 가 음수로 돌아간다 → 오래된 것
@@ -82,14 +87,16 @@ def count_in_window(conn, start, end, event_type_code, log_type_code, group_by=N
     return conn.execute(f"SELECT count(*) AS n, min(event_time) AS first FROM normalized_event{where}", args).fetchone()
 
 
-def find_in_window(conn, start, end, event_type_code, log_type_code, group_by=None, sample=None, limit=None):
+def find_in_window(conn, start, end, event_type_code, log_type_code, group_by=None, sample=None, limit=None,
+                   with_message=False):
     """반복 행위 탐지: 시간 창 안의 이벤트 (최근순, limit 건까지). 이벤트 유형 · 로그 유형이 지정된 경우만 조건에 넣는다.
 
     영역5 보강 M1: group_by · sample(그룹 키를 만든 이벤트 1건)이 있으면 그 그룹의 이벤트만 읽는다.
     보안점검(창 전체 읽기): limit 로 읽는 행 수 상한.
     """
     where, args = _window_where(start, end, event_type_code, log_type_code, group_by, sample)
-    return conn.execute(f"SELECT {COLUMNS} FROM normalized_event{where} ORDER BY event_time DESC, event_id DESC LIMIT %s",
+    cols = COLUMNS + (MESSAGE_COLUMN if with_message else "")
+    return conn.execute(f"SELECT {cols} FROM normalized_event{where} ORDER BY event_time DESC, event_id DESC LIMIT %s",
                         [*args, limit]).fetchall()
 
 

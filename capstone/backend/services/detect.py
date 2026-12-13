@@ -49,6 +49,8 @@ class EventView:
         e = self.event
         if field in ("event_type_code", "log_type_code", "source_ip", "dest_ip", "user_account", "host_name"):
             return e[field]
+        if field == "message":
+            return e.get("message")   # 원문을 읽은 배치에만 있다 (find_after · find_in_window with_message)
         if field == "target_id":
             return str(e["target_id"])
         if field == "dest_port":
@@ -166,6 +168,7 @@ class CompiledRule:
         self.condition_tests = [_compile_condition(c, max_chars, regex_max, timeout, lambda: on_timeout(rule))
                                 for c in self.conditions]
         self.exception_tests = [_compile_exception(k, v or []) for k, v in (rule["exceptions"] or {}).items()]
+        self.uses_message = any(c["field"] == "message" for c in self.conditions)
 
     def matches(self, v):
         """이벤트 유형 · 로그 유형 · 조건이 모두 일치하고, 예외 조건에 하나도 걸리지 않으면 True."""
@@ -258,7 +261,10 @@ class DetectionEngine:
         else:
             cursor = row["last_id"]
         # 영역5 보강 M3: 커밋이 늦은 낮은 번호 이벤트를 건너뛰지 않도록 만든 지 detect.cursor_lag_sec 초 지난 것만
-        batch = events.find_after(conn, cursor, self.batch_size, _setting(conn, "detect.cursor_lag_sec"))
+        rules_now = self._active_rules(conn, _setting(conn, "detect.match_max_chars"), _setting(conn, "detect.regex_max_len"))
+        # 원문(message) 조건이 있는 규칙이 있을 때만 raw_log 를 함께 읽는다
+        batch = events.find_after(conn, cursor, self.batch_size, _setting(conn, "detect.cursor_lag_sec"),
+                                  with_message=any(r.uses_message for r in rules_now))
         if not batch:
             return 0, 0, None
 
@@ -267,8 +273,7 @@ class DetectionEngine:
         self._cap = _setting(conn, "detect.max_threats_per_rule_run")  # 보안점검(경보 폭주)
         self._scan_max = _setting(conn, "detect.window_scan_max")       # 보안점검(창 전체 읽기)
         self._timeout_max = _setting(conn, "detect.regex_timeout_max_per_run")  # Q19 a
-        for rule in self._active_rules(conn, _setting(conn, "detect.match_max_chars"),
-                                       _setting(conn, "detect.regex_max_len")):
+        for rule in rules_now:
             hits = []
             for v in views:
                 if self._too_slow(rule.rule):
@@ -339,7 +344,7 @@ class DetectionEngine:
                 in_window = events.find_in_window(*args, limit=threats.MAX_LINKS) if count > r["threshold_count"] else []
             else:
                 # 조건 · 예외는 Python 판정 → 최근 detect.window_scan_max 건까지만 읽어 센다 (넘으면 '이상')
-                rows = events.find_in_window(*args, limit=self._scan_max)
+                rows = events.find_in_window(*args, limit=self._scan_max, with_message=rule.uses_message)
                 in_window = [e for e in rows if rule.matches(EventView(e)) and rule.group_key(EventView(e)) == key]
                 count, first = len(in_window), (in_window[-1]["event_time"] if in_window else None)
                 more = " 이상" if len(rows) >= self._scan_max else ""
@@ -451,6 +456,8 @@ def _observed(rule, v):
         if c["field"] == "event_time":
             return f"시각={v.hour_kst()}시"
         value = v.value(c["field"])
+        if c["field"] == "message" and value is not None:
+            value = truncate(value, 200)   # 근거에는 앞부분만. 전체는 관련 로그 원문에서 본다
         return f"{c['field']}={'-' if value is None else value}"
     return ", ".join(text(c) for c in rule.conditions)
 

@@ -291,3 +291,28 @@ def test_backtracking_patterns_bounded(env, db, cfg, tgt, pattern, text):
     t0 = time.monotonic()
     run(cfg)
     assert time.monotonic() - t0 < 1.5 and len(threats_of(db, good)) == 1
+
+
+# ───────── 원문(message) 조건: 파싱 규칙이 없는 로그도 내용으로 탐지 ─────────
+
+def test_message_condition_matches_raw_line(env, db, cfg, tgt):
+    word = 'BACKDOOR-' + uid()
+    rid = mk_rule(db, method='CONDITION', event_type=None, group_by='SOURCE_IP',
+                  conditions=[{'field': 'message', 'op': 'contains', 'value': word}])
+    hit, miss = uniq_ip(), uniq_ip()
+    ev(db, tgt, event_type='syslog_generic', source_ip=hit, message=f'<13>Dec 14 10:00:00 h app: {word} opened')
+    ev(db, tgt, event_type='syslog_generic', source_ip=miss, message='<13>Dec 14 10:00:00 h app: normal')
+    assert run(cfg)['created'] == 1
+    (t,) = threats_of(db, rid)
+    assert t['group_key'] == hit and word in t['evidence']['observed']
+    assert threats.sensitive_field('message')               # VIEWER 에게는 근거 값이 가려진다
+
+
+def test_message_regex_threshold(env, db, cfg, tgt):
+    rid, ip = mk_rule(db, count=2, conditions=[{'field': 'message', 'op': 'regex', 'value': r'sqlmap/\d'}]), uniq_ip()
+    for _ in range(3):
+        ev(db, tgt, source_ip=ip, message='GET /?id=1 UA sqlmap/1.7')
+    ev(db, tgt, source_ip=ip, message='GET / UA curl/8')     # 같은 IP 라도 원문이 다르면 세지 않는다
+    assert run(cfg)['created'] == 1
+    (t,) = threats_of(db, rid)
+    assert t['event_count'] == 3

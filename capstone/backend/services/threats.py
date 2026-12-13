@@ -169,7 +169,7 @@ def detail(conn, threat_id, log_limit=DETAIL_LOGS):
 def sensitive_field(field):
     """영역5 보강(M4): VIEWER 에게 값을 숨기는 필드 — 계정 · 허용 목록 밖 extra."""
     field = field or ""
-    return field == "user_account" or (field.startswith("extra.") and field[len("extra."):] not in VIEWER_EXTRA_KEYS)
+    return field in ("user_account", "message") or (field.startswith("extra.") and field[len("extra."):] not in VIEWER_EXTRA_KEYS)
 
 
 def _sensitive_observed(text):

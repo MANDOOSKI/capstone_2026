@@ -18,7 +18,12 @@ const GROUPS = [
   { code: 'TARGET', label: '수집 대상' },
 ]
 // 조건 필드 · 연산자 (서버 검증: backend/services/rules.py FIELDS · OPS). extra.* 는 파싱 규칙이 뽑은 값
-const FIELDS = ['source_ip', 'dest_ip', 'dest_port', 'user_account', 'host_name', 'target_id', 'event_time', 'extra.']
+// message = 로그 원문 한 줄. 파싱 규칙이 없는 로그도 내용(포함 · 정규식)으로 잡는다
+const FIELDS = ['message', 'source_ip', 'dest_ip', 'dest_port', 'user_account', 'host_name', 'target_id', 'event_time', 'extra.']
+const MESSAGE_OPS = ['contains', 'regex']
+const opsFor = (field) => field === 'event_time' ? OPS.filter((o) => HOUR_OPS.includes(o.code))
+  : field === 'message' ? OPS.filter((o) => MESSAGE_OPS.includes(o.code))
+  : OPS.filter((o) => !HOUR_OPS.includes(o.code))
 const OPS = [
   { code: 'eq', label: '같음', hint: '값' },
   { code: 'ne', label: '다름', hint: '값' },
@@ -275,11 +280,12 @@ export default function RulesPage({ me }) {
                 return (
                   <div key={i} style={condRow}>
                     <input aria-label={`조건 ${i + 1} 필드`} list="rule-fields" required maxLength={100} placeholder="필드 (예: extra.sid)"
-                           value={c.field} onChange={(e) => setRow('conditions', i, { field: e.target.value,
-                             op: e.target.value === 'event_time' ? 'hour_between' : HOUR_OPS.includes(c.op) ? 'eq' : c.op })} />
+                           value={c.field} onChange={(e) => {
+                             const allowed = opsFor(e.target.value).map((o) => o.code)
+                             setRow('conditions', i, { field: e.target.value, op: allowed.includes(c.op) ? c.op : allowed[0] })
+                           }} />
                     <select aria-label={`조건 ${i + 1} 연산자`} value={c.op} onChange={(e) => setRow('conditions', i, { op: e.target.value })}>
-                      {OPS.filter((o) => HOUR_OPS.includes(o.code) === (c.field === 'event_time'))
-                        .map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+                      {opsFor(c.field).map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
                     </select>
                     <input aria-label={`조건 ${i + 1} 값`} required placeholder={op?.hint} value={c.value}
                            onChange={(e) => setRow('conditions', i, { value: e.target.value })} />
@@ -288,6 +294,9 @@ export default function RulesPage({ me }) {
                 )
               })}
               <datalist id="rule-fields">{FIELDS.map((f) => <option key={f} value={f} />)}</datalist>
+              <p className="muted small" style={{ margin: 0 }}>
+                <code>message</code> = 로그 원문 한 줄(포함 · 정규식만, 앞부분만 검사: 설정 detect.match_max_chars, 기본 1024자). 파싱 규칙이 없는 로그도 내용으로 잡습니다.
+              </p>
               <div><button type="button" className="btn sm" onClick={() => addRow('conditions', { field: '', op: 'eq', value: '' })}>조건 추가</button></div>
             </fieldset>
             <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>

@@ -35,7 +35,10 @@ METHOD_LABELS = {"CONDITION": "조건 기반", "THRESHOLD": "반복 행위"}
 GROUP_LABELS = {"SOURCE_IP": "출발지 IP", "USER_ACCOUNT": "사용자 계정", "TARGET": "수집 대상"}
 
 FIELDS = {"event_type_code", "log_type_code", "target_id", "source_ip", "dest_ip", "dest_port",
-          "user_account", "host_name", "event_time"}
+          "user_account", "host_name", "event_time", "message"}
+# message = 로그 원문 한 줄(raw_log.raw_message). 파싱 규칙이 없어 헤더만 남은 로그도 내용으로 탐지할 수 있다.
+# 원문 전체는 같다/다르다로 비교할 일이 없어 포함 · 정규식만 허용한다
+MESSAGE_OPS = {"contains", "regex"}
 OPS = {"eq", "ne", "contains", "regex", "in", "between", "not_between", "hour_between", "hour_not_between"}
 HOUR_OPS = {"hour_between", "hour_not_between"}
 RANGE = re.compile(r"\s*(-?\d+)\s*-\s*(-?\d+)\s*")
@@ -364,7 +367,7 @@ def _validate(conn, req):
         if not isinstance(exceptions, dict):
             raise ApiError.bad_request("입력값을 확인하세요.")
         for key, values in exceptions.items():
-            if not is_valid_field(key) or key == "event_time":
+            if not is_valid_field(key) or key in ("event_time", "message"):
                 raise ApiError.bad_request(f"예외 조건에 쓸 수 없는 필드입니다: {key}")
             if values is not None and not (isinstance(values, list) and all(isinstance(x, str) for x in values)):
                 raise ApiError.bad_request("예외 조건 값은 문자열 목록이어야 합니다.")
@@ -403,6 +406,8 @@ def _validate_condition(conn, c):   # 영역5 보강: 설정값(상한) 조회�
     hour_op = op in HOUR_OPS
     if hour_op != (field == "event_time"):
         raise ApiError.bad_request("발생 시각(event_time)은 시각 범위 연산자로만 비교할 수 있습니다.")
+    if field == "message" and op not in MESSAGE_OPS:
+        raise ApiError.bad_request("원문(message)은 '포함' 또는 '정규식'으로만 비교할 수 있습니다.")
 
     if op == "in":
         if not isinstance(value, list) or not value:

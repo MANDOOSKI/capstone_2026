@@ -43,6 +43,17 @@ def test_safe_regex_accepted(admin, pattern):
     assert admin.post('/api/rules', json=rule_body(conditions=[cond(value=pattern)])).status_code == 201
 
 
+def test_message_field_ops(admin):
+    """원문(message)은 포함 · 정규식만, 예외 필드로는 못 쓴다. 이벤트 유형 없이 원문 조건만으로 등록할 수 있다."""
+    for op in ('contains', 'regex'):
+        assert admin.post('/api/rules', json=rule_body(event_type_code=None,
+                                                        conditions=[cond(op, 'attack', 'message')])).status_code == 201
+    for op, v in (('eq', 'x'), ('in', ['x']), ('between', '1-2')):
+        r = admin.post('/api/rules', json=rule_body(conditions=[cond(op, v, 'message')]))
+        assert r.status_code == 400 and 'message' in r.json['error']
+    assert admin.post('/api/rules', json=rule_body(exceptions={'message': ['x']})).status_code == 400
+
+
 def test_regex_too_long_or_invalid(admin):
     n = int(setting('detect.regex_max_len'))
     assert admin.post('/api/rules', json=rule_body(conditions=[cond(value='a' * (n + 1))])).status_code == 400
