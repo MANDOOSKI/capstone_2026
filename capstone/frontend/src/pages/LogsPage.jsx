@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import ParseRules from './ParseRules.jsx'
 
 // 원문은 항상 텍스트 노드로만 렌더링한다 (dangerouslySetInnerHTML 금지 · XSS 방지)
 const PAGE_SIZE = 50
@@ -98,7 +99,7 @@ export default function LogsPage({ me, policy, prefs }) {
       {tab === 'raw' && <RawTab {...common} canSeeRaw={canSeeRaw} />}
       {tab === 'events' && <EventsTab columns={prefs?.list_columns ?? {}} {...common} canSeeRaw={canSeeRaw} />}
       {tab === 'failures' && <FailuresTab {...common} canWrite={me != null && me.role !== 'VIEWER'} />}
-      {tab === 'results' && <ResultsTab {...common} policy={policy} />}
+      {tab === 'results' && <ResultsTab {...common} policy={policy} isAdmin={me?.role === 'ADMIN'} />}
     </>
   )
 }
@@ -433,7 +434,7 @@ function FailuresTab({ range, targets, onMaxDays, canWrite }) {
 
 // ───────────── 변환 결과 ─────────────
 
-function ResultsTab({ range, onMaxDays, policy }) {
+function ResultsTab({ range, onMaxDays, policy, logTypes, isAdmin }) {
   const [rules, setRules] = useState([])
   const [applied, setApplied] = useState({})
   const { list, page, setPage, error } = useList('/logs/parse-results', range, applied, onMaxDays)
@@ -451,7 +452,6 @@ function ResultsTab({ range, onMaxDays, policy }) {
   }, [policy])
 
   const s = list.summary ?? { success: 0, fail: 0, by_rule: [] }
-  const showPattern = rules.some((r) => 'match_pattern' in r)   // 서버가 VIEWER 에게는 패턴을 주지 않는다
   const m = parser?.message ?? {}
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -517,24 +517,7 @@ function ResultsTab({ range, onMaxDays, policy }) {
         </div>
         <Pager list={list} page={page} setPage={setPage} />
 
-        <details style={{ marginTop: 16 }}>
-          <summary style={{ cursor: 'pointer' }}>파싱 규칙 목록 ({rules.length}) · 조회 전용</summary>
-          <div className="scroll" style={{ marginTop: 8 }}>
-            <table>
-              <thead><tr><th>우선순위</th><th>규칙명</th><th>카테고리</th><th>로그 유형</th><th>이벤트 유형</th><th>사용</th>{showPattern && <th>형식 식별 패턴</th>}</tr></thead>
-              <tbody>
-                {rules.map((r) => (
-                  <tr key={r.parse_rule_id}>
-                    <td>{r.priority}</td><td>{r.name}</td><td>{r.category}</td><td>{r.log_type_code}</td>
-                    <td className="mono">{r.event_type_code ?? '(원문에서 추출)'}</td>
-                    <td><span className={`b ${r.is_active ? 'ok' : 'info'}`}>{r.is_active ? '사용' : '중지'}</span></td>
-                    {showPattern && <td className="mono" style={{ whiteSpace: 'normal', wordBreak: 'break-all', maxWidth: 360 }}>{r.match_pattern}</td>}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </details>
+        <ParseRules isAdmin={isAdmin} logTypes={logTypes} />
       </div>
     </div>
   )

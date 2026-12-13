@@ -44,6 +44,7 @@ EMPTY = ('', '-')
 # SIEM 자체 기록 규칙의 category. 원문(syslog · 업로드) 경로에서는 쓰지 않는다 — 누구나 127.0.0.1:5514 로
 # 'siren' 줄을 보낼 수 있으므로. siren_* 이벤트는 parser.selfwatch 가 DB(login_history · admin_audit_log)에서 만든다.
 SELF_CATEGORY = 'SIEM_AUDIT'
+SELF_EVENT_PREFIX = 'siren_'
 TRUNCATED_KEY = {'user_account': 'user_truncated', 'host_name': 'host_truncated'}
 
 
@@ -249,6 +250,9 @@ def parse(raw, received_at, rules, event_types, tz, skew_warn_sec, match_max=Non
             raise ParseFail('MISSING_FIELD', f"'{rule.name}' 이벤트 유형 필드 없음: {e}", rule) from None
     if event_type not in event_types:
         raise ParseFail('BAD_EVENT_TYPE', f"'{rule.name}' 없는 이벤트 유형: {event_type[:50]}", rule)
+    if event_type.startswith(SELF_EVENT_PREFIX):
+        # SIEM 자체 기록(siren_*)은 parser.selfwatch 가 DB 에서만 만든다. 원문 경로(누구나 보낼 수 있음)에서는 위조로 본다
+        raise ParseFail('BAD_EVENT_TYPE', f"'{rule.name}' SIEM 자체 기록 유형은 원문에서 만들 수 없음: {event_type[:50]}", rule)
 
     fmt = rule.time_format if time_text is not None else None
     time_text = time_text if time_text is not None else header.get('time')

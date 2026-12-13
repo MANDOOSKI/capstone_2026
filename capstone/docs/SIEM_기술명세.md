@@ -1192,7 +1192,13 @@ flowchart LR
 
 **기본 규칙이 마지막을 받는다**(Q2): `priority 32000`의 `Syslog 기본 (헤더만)` 규칙(program 길이 0~128)은 Syslog 헤더가 있는 모든 로그에 맞아 `syslog_generic`(INFO, `attack_type` 없음 = 공격 통계 제외)이 된다. 따라서 **Syslog 형식이 아닐 때만**(헤더가 없고 `program_pattern`이 NULL인 규칙에도 안 맞을 때) `NO_MATCHING_RULE`로 실패한다. 근거: 조사할 때 모든 로그를 검색할 수 있어야 한다.
 
-**규칙 관리 화면은 없다**(Q3). 규칙은 `08_parse.sql` 시드로만 넣고 화면(`/api/logs/rules`)은 조회만 한다. 08을 다시 실행하면 **같은 이름의 규칙 내용이 덮어써진다**(`is_active`만 유지). 규칙 관리 화면은 영역 8 후보다.
+**규칙 관리 화면**(1.2, Q3 변경): 기본 규칙은 시드(08·15·16)로 넣고, ADMIN은 로그 조회 › 변환 결과 › **파싱 규칙**에서 규칙을 등록·수정·사용/중지하고 저장 전에 표본 한 줄로 **시험**한다(`services/parse_rules.py`). 새 로그 종류용 **이벤트 유형**도 거기서 추가한다.
+
+- 웹에서 만들거나 고친 규칙은 `is_custom = TRUE`가 된다. 시드 SQL의 `ON CONFLICT (name) DO UPDATE … WHERE NOT parse_rule.is_custom` 때문에 **업그레이드로 시드를 다시 적용해도 덮어쓰지 않는다**(시드에서 고친 내용도 그 규칙에는 들어가지 않는다). 손대지 않은 시드 규칙은 지금처럼 갱신된다(`is_active`는 유지).
+- 바꿀 수 없는 규칙: SIEM 자체 기록(category `SIEM_AUDIT`, 위조 방지 3.9)과 priority 32000 이상(`Syslog 기본`, 모든 Syslog 수용). 웹 규칙의 우선순위는 1~31999, 분류는 `SIEM_AUDIT` 금지.
+- 검증: 이름 100자·중복 409, 로그·이벤트 유형 존재, 패턴 각 2,000자(program 200자), 위험 정규식(중첩 반복) 거절(탐지 규칙과 같은 `dangerous_regex`), 파서와 같은 방법(`engine.compile_rules`)으로 컴파일, 매핑은 추출 패턴의 그룹 → 표준 컬럼(`source_ip`·`dest_ip`·`dest_port`·`user_account`·`host_name`), `_`로 시작하는 내부 매핑(`_kv`·`_event_type`) 금지.
+- 시험(`POST /api/logs/rules/test`): 저장하지 않는다. 사용 중인 규칙들 사이에 입력한 규칙을 우선순위대로 끼워 넣고 파서 엔진으로 표본을 파싱한다. 결과는 정규화 결과, 실패 사유, **다른 규칙이 먼저 가져갔는지**다. 시각은 원문 그대로 둔다(`trust_time`).
+- 파서는 `parse.rule_refresh_sec`(30초)마다 규칙을 다시 읽으므로 재시작이 필요 없다. 모든 변경은 `admin_audit_log`(메뉴 `파싱 규칙`)에 남는다.
 
 ### 3.5 이벤트 유형과 기본 규칙
 
@@ -1319,7 +1325,12 @@ flowchart LR
 | GET | `/api/logs/parse-failures` | 파싱 실패 목록 (No 79–80) |
 | POST | `/api/logs/reparse` | 재파싱 요청 |
 | GET | `/api/logs/parse-results` | 변환 결과(성공·실패, 규칙별) (No 84–85) |
-| GET | `/api/logs/rules` | 파싱 규칙 목록(조회 전용) |
+| GET | `/api/logs/rules` | 파싱 규칙 목록 (`is_custom` 포함. 패턴·매핑은 ADMIN·ANALYST만) |
+| POST | `/api/logs/rules` | 파싱 규칙 등록 (**ADMIN**, 201) |
+| PUT | `/api/logs/rules/<id>` | 파싱 규칙 수정 (**ADMIN**, `is_custom` = TRUE) |
+| PATCH | `/api/logs/rules/<id>/active` | 사용/중지 `{"is_active": bool}` (**ADMIN**) |
+| POST | `/api/logs/rules/test` | 저장 없이 시험: 규칙 본문 + `sample` (+ 수정 중이면 `parse_rule_id`) (**ADMIN**) |
+| POST | `/api/logs/event-types` | 이벤트 유형 추가 `event_type_code`(소문자·숫자·_ 2~50자)·`name`·`log_type_code`·`attack_type`·`mitre_technique`·`default_severity` (**ADMIN**, 201, 중복 409) |
 | GET | `/api/logs/targets` | 로그 조회 대상 필터용 수집 대상 목록(내부 대상 포함) |
 | GET | `/api/logs/event-types` | 이벤트 유형 목록 |
 | GET | `/api/logs/parser/status` | 파서 상태 |
@@ -1819,6 +1830,7 @@ stateDiagram-v2
 | 파일 | 역할 |
 |---|---|
 | `RulesPage.jsx` | 탭 2개(탐지 규칙 / 탐지 결과). 규칙 등록·수정·삭제·활성 토글과 폼은 **ADMIN에게만** 보인다(편의용, 서버가 최종 검사). 폼은 기본 항목 외에 **추가 조건**(필드·연산자·값 행, 필드는 표준 컬럼 또는 `extra.<키>`, `목록 중 하나`는 쉼표 구분), **예외**(필드·값 목록, IP 필드는 CIDR), **중복 억제(초)**, **ATT&CK 기법**을 편집한다(5.7.1 본문과 같은 값). 숨김 값은 `(숨김)`, 원문 자리에는 "원문은 분석가 이상만 볼 수 있습니다" |
+| `ParseRules.jsx` | 파싱 규칙 목록·등록·수정·사용/중지·시험·이벤트 유형 추가(LogsPage 변환 결과 탭). 변경은 ADMIN에게만 보인다(서버가 최종 검사). SIEM 자체 기록·`Syslog 기본`은 잠금 |
 | `AlertsPage.jsx` | 경보 목록, 상태 칩 건수, 상태 한 단계 진행, 오탐 지정 |
 
 ### 5.3 탐지기 구조
@@ -3520,7 +3532,7 @@ suricata[13478]: [1:2001219:20] ET SCAN Potential SSH Scan [Classification: Atte
 
 Suricata `Priority`는 1이 가장 높다. 3(정보성)은 이벤트로만 남고 반복 규칙에만 센다.
 
-**다른 IDS·보안 장비를 붙일 때**: 로그 형식이 다르면 같은 방식으로 새 번호의 멱등 SQL 파일에 이벤트 유형·파싱 규칙(필요하면 탐지 규칙)을 넣는다. 파싱 규칙 관리 화면은 없다(3.4 Q3). Snort 3 `alert_syslog`는 줄 모양이 비슷하지만 이 규칙의 program은 `suricata`뿐이라 맞추지 않았다.
+**다른 IDS·보안 장비를 붙일 때**: 로그 형식이 다르면 같은 방식으로 새 번호의 멱등 SQL 파일에 이벤트 유형·파싱 규칙(필요하면 탐지 규칙)을 넣는다. 1.2부터는 웹(로그 조회 › 변환 결과 › 파싱 규칙)에서도 추가·시험할 수 있다(3.4). Snort 3 `alert_syslog`는 줄 모양이 비슷하지만 이 규칙의 program은 `suricata`뿐이라 맞추지 않았다.
 
 **검증(2026-12-11)**: 개발 VM 구성(공격망 호스트 전용 #1, 센서 ips_test, SIEM siren_vm)에서 공격망 호스트 → 보호 대상 SSH 반복 접속에 Suricata 6.0.4가 `ET SCAN Potential SSH Scan`(sid 2001219)을 냈고, rsyslog가 TCP로 SIEM 514에 연결을 유지했다(등록된 IP라 끊기지 않음). 실제 경보 3줄과 ICMP·IPv6·다른 program·깨진 줄을 `parser.engine`에 넣어 위 표대로 나뉘는 것을 확인했다(`tests/test_parse_suricata.py`와 같은 내용). `pytest`(`siren_test`)와 15를 적용한 DB에서 탐지 규칙이 위협 이벤트를 만드는지는 아직 확인하지 못했다.
 

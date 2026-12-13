@@ -10,7 +10,7 @@ ON CONFLICT (event_type_code) DO UPDATE
    SET name = EXCLUDED.name, attack_type = EXCLUDED.attack_type,
        mitre_technique = EXCLUDED.mitre_technique, default_severity = EXCLUDED.default_severity;
 
--- ───────────── 파싱 규칙 (08 방식: 같은 이름이면 내용 갱신, is_active 는 유지) ─────────────
+-- ───────────── 파싱 규칙 (08 방식: 같은 이름이면 내용 갱신, is_active 는 유지. 웹에서 고친 규칙(is_custom)은 건너뜀) ─────────────
 -- IP · 포트는 표준 컬럼, gid · sid · rev · signature · classification · ids_priority · proto 는 extra.
 -- ICMP 는 포트 자리에 type · code 가 온다. 포트가 없는 경보도 받는다.
 INSERT INTO parse_rule (name, category, log_type_code, priority, event_type_code, time_format,
@@ -24,7 +24,8 @@ ON CONFLICT (name) DO UPDATE
    SET category = EXCLUDED.category, log_type_code = EXCLUDED.log_type_code, priority = EXCLUDED.priority,
        event_type_code = EXCLUDED.event_type_code, time_format = EXCLUDED.time_format,
        match_pattern = EXCLUDED.match_pattern, extract_pattern = EXCLUDED.extract_pattern,
-       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now();
+       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now()
+ WHERE NOT parse_rule.is_custom;   -- 웹에서 고친 규칙은 유지
 
 -- ───────────── 탐지 규칙 (05 형식: 같은 이름이 있으면 넣지 않음 = 화면에서 바꾼 값 유지) ─────────────
 -- Suricata Priority 1 · 2(높음 · 중간) 경보는 한 건마다 위협 이벤트로 올린다.

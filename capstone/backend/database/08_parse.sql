@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS parse_rule (
 
 -- 08 을 이미 적용한 DB 에 다시 실행할 때 (위 CREATE 는 건너뛰어짐)
 ALTER TABLE parse_rule ADD COLUMN IF NOT EXISTS program_pattern TEXT;
+-- 웹(파싱 규칙 관리)에서 만들거나 고친 규칙. 시드(08 · 15 · 16 …)를 다시 실행해도 이 규칙의 내용은 덮어쓰지 않는다
+ALTER TABLE parse_rule ADD COLUMN IF NOT EXISTS is_custom BOOLEAN NOT NULL DEFAULT FALSE;
+-- 시드(SQL)로 들어온 규칙. 웹에서 만든 규칙은 FALSE. 시드 규칙은 이름을 바꿀 수 없다(시드가 이름으로 같은 규칙을 찾으므로)
+ALTER TABLE parse_rule ADD COLUMN IF NOT EXISTS is_seed BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- ───────────── TB_12 parse_result · 파싱 결과 (월 단위 RANGE 파티션, 재시도마다 행 추가) ─────────────
 CREATE TABLE IF NOT EXISTS parse_result (
@@ -254,7 +258,8 @@ ON CONFLICT (name) DO UPDATE
    SET category = EXCLUDED.category, log_type_code = EXCLUDED.log_type_code, priority = EXCLUDED.priority,
        event_type_code = EXCLUDED.event_type_code, time_format = EXCLUDED.time_format,
        match_pattern = EXCLUDED.match_pattern, extract_pattern = EXCLUDED.extract_pattern,
-       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now();
+       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now()
+ WHERE NOT parse_rule.is_custom;   -- 웹에서 고친 규칙은 유지
 
 -- ───────────── 탐지 규칙: SIEM 로그인 반복 실패 (05 형식, 같은 이름이 있으면 넣지 않음) ─────────────
 INSERT INTO detection_rule (name, description, detect_method, log_type_code, event_type_code, condition_expr,

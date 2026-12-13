@@ -6,7 +6,7 @@
 -- 차단(block) · 거부(reject) 줄만 fw_blocked(08 의 이벤트 유형)로 받는다. 통과(pass) 줄은 일반 syslog 로 남는다.
 -- 포트 자리: TCP · UDP 는 출발지 · 목적지 포트, ICMP 등은 단어(request · unreach)라 포트 없이 받는다.
 
--- ───────────── 파싱 규칙 (08 방식: 같은 이름이면 내용 갱신, is_active 는 유지) ─────────────
+-- ───────────── 파싱 규칙 (08 방식: 같은 이름이면 내용 갱신, is_active 는 유지. 웹에서 고친 규칙(is_custom)은 건너뜀) ─────────────
 -- IP · 목적지 포트는 표준 컬럼, 규칙 번호 · 라벨(규칙 UUID) · 인터페이스 · 사유 · 동작 · 방향 · 프로토콜 · 출발지 포트는 extra.
 INSERT INTO parse_rule (name, category, log_type_code, priority, event_type_code, time_format,
                         match_pattern, extract_pattern, field_mapping, program_pattern) VALUES
@@ -24,7 +24,8 @@ ON CONFLICT (name) DO UPDATE
    SET category = EXCLUDED.category, log_type_code = EXCLUDED.log_type_code, priority = EXCLUDED.priority,
        event_type_code = EXCLUDED.event_type_code, time_format = EXCLUDED.time_format,
        match_pattern = EXCLUDED.match_pattern, extract_pattern = EXCLUDED.extract_pattern,
-       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now();
+       field_mapping = EXCLUDED.field_mapping, program_pattern = EXCLUDED.program_pattern, updated_at = now()
+ WHERE NOT parse_rule.is_custom;   -- 웹에서 고친 규칙은 유지
 
 -- ───────────── 탐지 규칙 (05 형식: 같은 이름이 있으면 넣지 않음 = 화면에서 바꾼 값 유지) ─────────────
 -- fw_blocked 는 UFW · iptables(08) 와 OPNsense(16) 가 함께 쓴다. 두 규칙 모두 어느 방화벽에서 와도 적용된다.

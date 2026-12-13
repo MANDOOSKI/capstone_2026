@@ -391,8 +391,10 @@ def test_rules_read_only(logged):  # Q3
     assert pr == sorted(pr)
     assert set(rules[0]) >= {'parse_rule_id', 'name', 'category', 'match_pattern', 'extract_pattern', 'is_active'}
     rid = rules[0]['parse_rule_id']
-    for call in (lambda: client.post('/api/logs/rules', json={}), lambda: client.put(f'/api/logs/rules/{rid}', json={}),
-                 lambda: client.delete(f'/api/logs/rules/{rid}'), lambda: client.patch(f'/api/logs/rules/{rid}', json={})):
+    # 1.2: 등록 · 수정은 ADMIN 이 할 수 있다(빈 본문은 400, test_parse_rules_api). 삭제 · 일반 PATCH 는 없다
+    assert client.post('/api/logs/rules', json={}).status_code == 400
+    assert client.put(f'/api/logs/rules/{rid}', json={}).status_code == 400
+    for call in (lambda: client.delete(f'/api/logs/rules/{rid}'), lambda: client.patch(f'/api/logs/rules/{rid}', json={})):
         assert call().status_code in (404, 405)
 
 

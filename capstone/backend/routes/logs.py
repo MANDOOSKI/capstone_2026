@@ -15,9 +15,9 @@ from psycopg import errors
 
 from database.db import get_db
 from routes.collect import int_arg, page_args, service_state
-from services import settings
+from services import parse_rules, settings
 from services.common import (KST, SEVERITIES, ApiError, audit, can_see_raw, config_value, iso, mask_event_fields,
-                             register_error_handlers, require_writable)
+                             register_error_handlers, require_admin, require_writable)
 
 bp = Blueprint('logs', __name__, url_prefix='/api/logs')
 register_error_handlers(bp)
@@ -433,12 +433,59 @@ def parse_results():
 def rule_list():
     # 정규식(형식 식별 · 필드 추출 패턴)은 ADMIN · ANALYST 만 (보안점검 L5). VIEWER 는 이름 · 유형 · 우선순위만
     conn = get_db()
-    cols = ', match_pattern, extract_pattern, time_format' if can_see_raw(conn) else ''
+    cols = (', program_pattern, match_pattern, extract_pattern, field_mapping, time_format'
+            if can_see_raw(conn) else '')
     return jsonify(conn.execute(
         f"""
-        SELECT parse_rule_id, name, category, log_type_code, event_type_code, priority, is_active{cols}
+        SELECT parse_rule_id, name, category, log_type_code, event_type_code, priority, is_active, is_custom, is_seed{cols}
           FROM parse_rule ORDER BY priority, parse_rule_id
         """).fetchall())
+
+
+# 파싱 규칙 등록 · 수정 · 사용/중지 · 시험: ADMIN 만 (규칙은 설정. 탐지 규칙과 같은 원칙)
+def _body():
+    data = request.get_json(silent=True)
+    if data is None:
+        raise ApiError.bad_request('입력값을 확인하세요.')
+    return data
+
+
+@bp.post('/rules')
+def rule_create():
+    conn = get_db()
+    require_admin(conn)
+    return jsonify(parse_rules.create(conn, _body())), 201
+
+
+@bp.put('/rules/<int:rule_id>')
+def rule_update(rule_id):
+    conn = get_db()
+    require_admin(conn)
+    return jsonify(parse_rules.update(conn, rule_id, _body()))
+
+
+@bp.patch('/rules/<int:rule_id>/active')
+def rule_active(rule_id):
+    conn = get_db()
+    require_admin(conn)
+    active = _body().get('is_active')
+    if not isinstance(active, bool):
+        raise ApiError.bad_request('is_active 는 true 또는 false 입니다.')
+    return jsonify(parse_rules.set_active(conn, rule_id, active))
+
+
+@bp.post('/event-types')
+def event_type_create():
+    conn = get_db()
+    require_admin(conn)
+    return jsonify(parse_rules.create_event_type(conn, _body())), 201
+
+
+@bp.post('/rules/test')
+def rule_test():
+    conn = get_db()
+    require_admin(conn)
+    return jsonify(parse_rules.test(conn, _body()))
 
 
 @bp.get('/targets')
