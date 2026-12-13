@@ -9,7 +9,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 LOGIN=${1:-admin}
 NAME=${2:-관리자}
 [[ "$LOGIN" =~ ^[A-Za-z0-9._-]{3,50}$ ]] || { echo "아이디 형식 오류: $LOGIN" >&2; exit 1; }
-mapfile -t envs < <(grep -E '^(SECRET_KEY|DB_HOST|DB_PORT|DB_NAME|DB_USER|DB_PASSWORD|APP_PROFILE|SIREN_SYSLOG_ENABLED)=[A-Za-z0-9_.:-]*$' "$ETC/siren.env")
+mapfile -t envs < <(grep -E '^(SECRET_KEY|DB_HOST|DB_PORT|DB_NAME|DB_USER|DB_PASSWORD|APP_PROFILE|SIREN_SYSLOG_ENABLED)=[A-Za-z0-9_.:@%+,/=~^!*&()-]*$' "$ETC/siren.env")
 cd "$PREFIX/app/backend"
 exec env -i PATH="$PATH" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "${envs[@]}" \
     "$PREFIX/venv/bin/python" -I -m flask --app run create-admin "$LOGIN" --name "$NAME" --role ADMIN

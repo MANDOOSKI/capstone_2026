@@ -122,11 +122,12 @@ flowchart LR
 | 13 | `13_settings.sql` | 영역 8: `system_setting` 검증 메타데이터 열·값(88개 키)과 보정, 새 설정 12개, `setting_pending_change`, 이벤트 유형 `siren_retention_reduce`·탐지 규칙, `user_preference` 테마 제약, 정리 함수(`purge_check_cutoff`·`purge_targets`·`purge_drop_partition`·`purge_default_batch`, 시험용 `create_month_partition`; `SECURITY DEFINER`), 앱 롤 `EXECUTE` 권한(psql 변수 `app_role` 필요) (01~12 다음, 99 앞) | 가능 |
 | 14 | `14_ops.sql` | 설치·운영: `ensure_partitions_ahead()`(파티션 타이머, 9.7) | 가능 |
 | 15 | `15_suricata.sql` | IDS 연동: 이벤트 유형 `ids_alert`, 파싱 규칙 `Suricata 경보`, 탐지 규칙 `IDS 고위험 경보`·`IDS 경보 반복` (04, 05, 08 다음, 99 앞. 9.16) | 가능 |
+| 16 | `16_opnsense.sql` | 방화벽 연동: 파싱 규칙 `OPNsense 방화벽 차단 (IPv4)`·`(IPv6)`(이벤트 유형 `fw_blocked` 재사용), 탐지 규칙 `방화벽 차단 반복`·`관리 포트 접근 차단` (08 다음, 99 앞. 9.17) | 가능 |
 | 99 | `99_grants.sql` | 앱 롤(`siren_app`) 권한. `admin_audit_log`와 `login_history`는 INSERT·SELECT만 | 가능 |
 
 ```
 user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh siren_db 06 07 08 99     # 지정한 파일만
-user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 13 14 15 99 전체 적용
+user@vm:~/바탕화면/capstone/backend/database$ ./init_db.sh --test                     # 테스트 DB 재생성 후 01 02 04 05 06 07 08 09 10 11 12 13 14 15 16 99 전체 적용
 ```
 
 - **`sudo -u postgres`로 접속해 `SET ROLE <소유자>`로 실행한다.** DB 롤 비밀번호는 묻지 않고 sudo 비밀번호만 묻는다. `postgres` 계정이 홈 디렉터리를 읽을 수 없어 SQL은 표준 입력으로 넘기고 `psql`은 `/tmp`에서 실행한다.
@@ -1249,6 +1250,7 @@ flowchart LR
 | 73 | 웹 접근 (업로드 원문) | `http_access` | NULL(업로드 전용) | |
 | 80 | SIEM 자체 기록 (siren) | (원문에서) `siren_{event}` | `siren` | **비활성·무시**(category `SIEM_AUDIT`, 3.9) |
 | 90 | Suricata 경보 (15) | `ids_alert` | `suricata` | `src_ip`→source_ip, `dst_ip`→dest_ip, `dst_port`→dest_port. sid·signature·classification·`ids_priority`·proto는 `extra` (9.16) |
+| 91·92 | OPNsense 방화벽 차단 IPv4·IPv6 (16) | `fw_blocked` | `filterlog` | 차단·거부 줄만. `src_ip`→source_ip, `dst_ip`→dest_ip, `dst_port`→dest_port. 규칙 번호·라벨·인터페이스·동작·방향·proto·src_port는 `extra` (9.17) |
 | 32000 | Syslog 기본 (헤더만) | `syslog_generic` | `.{0,128}` | 마지막 안전망 |
 
 웹 접근 로그를 syslog로 보낼 때는 program 이름이 `nginx`/`apache2`/`httpd`여야 규칙에 맞는다. 파일로 올린 접근 로그는 72·73(program NULL)이 받는다.
@@ -1260,6 +1262,8 @@ flowchart LR
 08은 영역 5의 `detection_rule`에 `SIEM 로그인 반복 실패`를 넣는다(같은 이름이 있으면 넣지 않음): 방식 `THRESHOLD`, 로그 유형 AUTH, 이벤트 유형 `siren_login_failed`, 출발지 IP별, 5분(300초) 안에 10회, 등급 HIGH, 억제 600초, T1110.
 
 15는 IDS 경보용 탐지 규칙 2개를 같은 방식으로 넣는다(9.16): `IDS 고위험 경보`(CONDITION, `extra.ids_priority` ∈ {1, 2}, HIGH, 억제 300초), `IDS 경보 반복`(THRESHOLD, 출발지 IP별 5분 안에 10회, CRITICAL, 억제 600초).
+
+16은 방화벽 차단용 탐지 규칙 2개를 넣는다(9.17): `방화벽 차단 반복`(THRESHOLD, `fw_blocked`, 출발지 IP별 60초 안에 30회, MEDIUM, 억제 600초, T1046), `관리 포트 접근 차단`(CONDITION, `dest_port` ∈ {22, 23, 445, 1433, 3306, 3389, 5432}, MEDIUM, 억제 600초, T1021). `fw_blocked`는 08의 UFW·iptables 규칙과 함께 쓰므로 어느 방화벽에서 와도 적용된다.
 
 ### 3.6 시각 처리 (Q4, Q12)
 
@@ -1814,7 +1818,7 @@ stateDiagram-v2
 
 | 파일 | 역할 |
 |---|---|
-| `RulesPage.jsx` | 탭 2개(탐지 규칙 / 탐지 결과). 규칙 등록·수정·삭제·활성 토글과 폼은 **ADMIN에게만** 보인다(편의용, 서버가 최종 검사). 숨김 값은 `(숨김)`, 원문 자리에는 "원문은 분석가 이상만 볼 수 있습니다" |
+| `RulesPage.jsx` | 탭 2개(탐지 규칙 / 탐지 결과). 규칙 등록·수정·삭제·활성 토글과 폼은 **ADMIN에게만** 보인다(편의용, 서버가 최종 검사). 폼은 기본 항목 외에 **추가 조건**(필드·연산자·값 행, 필드는 표준 컬럼 또는 `extra.<키>`, `목록 중 하나`는 쉼표 구분), **예외**(필드·값 목록, IP 필드는 CIDR), **중복 억제(초)**, **ATT&CK 기법**을 편집한다(5.7.1 본문과 같은 값). 숨김 값은 `(숨김)`, 원문 자리에는 "원문은 분석가 이상만 볼 수 있습니다" |
 | `AlertsPage.jsx` | 경보 목록, 상태 칩 건수, 상태 한 단계 진행, 오탐 지정 |
 
 ### 5.3 탐지기 구조
@@ -3301,7 +3305,7 @@ DB·롤 생성(관리자 권한, 멱등):
 3. DB `siren`을 소유자 `siren_db`, UTF8로 만든다(`template0`).
 4. **`REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CREATE ON SCHEMA public TO siren_db`.** 8.13에서 "설치 절차의 한 단계"로 미룬 것이다. 실행 뒤 `has_schema_privilege('public', 'public', 'CREATE')`가 거짓인지 **확인하고, 아니면 설치를 중단**한다(`SECURITY DEFINER` 함수 앞에 끼어들 객체를 아무나 못 만들게 하는 방어가 설치 성공의 조건이다).
 
-스키마 적용은 `init_db.sh`를 쓴다. `SIREN_PSQL` 환경변수로 접속 명령만 바꾼다(local `runuser -u postgres -- psql`, remote `psql -h ... -U ...`. 공백으로 나눠 쓰므로 위에서 검사한 값만 들어간다). 설치는 `ALL`(`01 02 04 05 06 07 08 09 10 11 12 13 14 15 99`)을 `SET ROLE <소유자>` 아래 `--single-transaction`으로 적용한다. 그다음 앱 롤로 접속해:
+스키마 적용은 `init_db.sh`를 쓴다. `SIREN_PSQL` 환경변수로 접속 명령만 바꾼다(local `runuser -u postgres -- psql`, remote `psql -h ... -U ...`. 공백으로 나눠 쓰므로 위에서 검사한 값만 들어간다). 설치는 `ALL`(`01 02 04 05 06 07 08 09 10 11 12 13 14 15 16 99`)을 `SET ROLE <소유자>` 아래 `--single-transaction`으로 적용한다. 그다음 앱 롤로 접속해:
 
 - `system_setting`의 `report.font_path`를 번들이 알려 준 글꼴 경로(`pkgs/<os>/FONT_PATH`, 없으면 OS 기본)로 갱신한다. 글꼴 파일이 없으면 경고(PDF 보고서 생성 불가).
 - 이 서버의 인증 로그를 받을 **수집 대상**(`collect_target`, IP 127.0.0.1, `AUTH`, SYSLOG, TCP 514)을 한 줄 등록한다. 이미 같은 대상이 있으면 건너뛴다(9.10).
@@ -3417,7 +3421,7 @@ root@server:~/siren-0.124-ubuntu22# ./install.sh --upgrade
 2. **서비스 중지**(`siren-partitions.timer`와 네 서비스)
 3. **DB 백업**: 관리자 권한 `pg_dump -Fc` → `/var/backups/siren/<시각>.dump`. 실패하면 파일을 지우고 **서비스를 다시 시작한 뒤 중단**한다.
 4. **프로그램 교체**: 새 `app.new`·`venv.new`를 만들고(`pip --no-index`) 이전 것을 `app.prev`·`venv.prev`로 옮긴 뒤 교체한다. `deploy`도 새것으로 바꾼다.
-5. **SQL 재적용**: `init_db.sh <DB> --rerun` → `RERUN=(06 07 08 09 10 11 12 13 14 15 99)`. **01·02·04·05는 `CREATE TABLE`이라 처음 설치 때만** 적용한다. 따라서 이 파일들이 만든 테이블을 바꾸는 변경은 **새 번호의 멱등 SQL 파일**로 추가하고 `ALL`과 `RERUN`에 넣어야 한다(01·02·04·05는 수정해도 업그레이드에 반영되지 않는다).
+5. **SQL 재적용**: `init_db.sh <DB> --rerun` → `RERUN=(06 07 08 09 10 11 12 13 14 15 16 99)`. **01·02·04·05는 `CREATE TABLE`이라 처음 설치 때만** 적용한다. 따라서 이 파일들이 만든 테이블을 바꾸는 변경은 **새 번호의 멱등 SQL 파일**로 추가하고 `ALL`과 `RERUN`에 넣어야 한다(01·02·04·05는 수정해도 업그레이드에 반영되지 않는다).
 6. nginx(CSP 해시 재계산)·rsyslog 설정과 systemd 유닛을 다시 설치하고 서비스를 **시작**한다. 인증서·방화벽·`siren.env`·글꼴 설정·수집 대상·첫 관리자는 **건드리지 않는다.**
 7. 설치 확인(9.14).
 
@@ -3519,6 +3523,46 @@ Suricata `Priority`는 1이 가장 높다. 3(정보성)은 이벤트로만 남�
 **다른 IDS·보안 장비를 붙일 때**: 로그 형식이 다르면 같은 방식으로 새 번호의 멱등 SQL 파일에 이벤트 유형·파싱 규칙(필요하면 탐지 규칙)을 넣는다. 파싱 규칙 관리 화면은 없다(3.4 Q3). Snort 3 `alert_syslog`는 줄 모양이 비슷하지만 이 규칙의 program은 `suricata`뿐이라 맞추지 않았다.
 
 **검증(2026-12-11)**: 개발 VM 구성(공격망 호스트 전용 #1, 센서 ips_test, SIEM siren_vm)에서 공격망 호스트 → 보호 대상 SSH 반복 접속에 Suricata 6.0.4가 `ET SCAN Potential SSH Scan`(sid 2001219)을 냈고, rsyslog가 TCP로 SIEM 514에 연결을 유지했다(등록된 IP라 끊기지 않음). 실제 경보 3줄과 ICMP·IPv6·다른 program·깨진 줄을 `parser.engine`에 넣어 위 표대로 나뉘는 것을 확인했다(`tests/test_parse_suricata.py`와 같은 내용). `pytest`(`siren_test`)와 15를 적용한 DB에서 탐지 규칙이 위협 이벤트를 만드는지는 아직 확인하지 못했다.
+
+### 9.17 방화벽(OPNsense · pfSense) 차단 로그 연동 (`16_opnsense.sql`)
+
+9.16과 같은 방식이다. **Python 코드는 바꾸지 않았다.** 파싱 규칙 2개와 탐지 규칙 2개를 멱등 SQL 16에 넣고 `ALL`·`RERUN`에 추가했다. 이벤트 유형은 08의 `fw_blocked`(방화벽 차단)를 그대로 쓴다.
+
+**구성**: 방화벽의 관리 인터페이스에서 **방화벽 → SIEM 514/TCP 한 방향(push)** 으로 보낸다. SIEM은 방화벽에 접속하지 않는다.
+
+1. OPNsense **System › Settings › Logging › Remote**에서 대상을 추가한다: Transport `TCP(4)`, Applications `filter`(방화벽 로그), Hostname은 SIEM 관리망 IP, Port 514. RFC5424 옵션은 켜도 꺼도 된다(헤더는 둘 다 읽는다, 3장 `HEADERS`). pfSense는 Status › System Logs › Settings › Remote Logging.
+2. 차단 로그를 남기려면 방화벽 규칙의 **Log** 옵션을 켠다(기본 차단 규칙은 Firewall › Settings › Advanced의 "Log packets matched from the default block rules").
+3. SIEM 웹 **수집 대상**에 방화벽의 **관리망 IP**(syslog를 보내는 출발지 IP)를 SYSLOG/TCP/514로 등록한다.
+
+**파싱 규칙**(program `filterlog`, category `NETWORK_FW`, 로그 유형 NETWORK). `filterlog`는 쉼표로 나눈 CSV다. 받는 줄:
+
+```
+filterlog[4321]: 96,,,fae559338f65e11c53669fc3642c93c2,vtnet0,match,block,in,4,0x0,,64,0,0,DF,6,tcp,60,10.0.0.66,172.16.10.10,51234,22,0,S,1234567890,,64240,,mss
+filterlog[4321]: 97,,,fae5…,vtnet0,match,block,in,6,0x00,0x00000,64,tcp,6,40,2001:db8::66,2001:db8:1::10,51234,443,0,S,1,,64800,,
+```
+
+| 규칙 | priority | 맞추는 줄 | 
+|---|---|---|
+| OPNsense 방화벽 차단 (IPv4) | 91 | 동작 `block`·`reject`, IP 버전 4 |
+| OPNsense 방화벽 차단 (IPv6) | 92 | 동작 `block`·`reject`, IP 버전 6 |
+
+| 그룹 | 저장 위치 | 비고 |
+|---|---|---|
+| `src_ip`·`dst_ip`·`dst_port` | `source_ip`·`dest_ip`·`dest_port` | ICMP 등 포트 자리에 단어가 오는 줄은 `dest_port` NULL |
+| `rule_no`·`sub_rule`·`rule_label`(규칙 식별자, 32자리 hex)·`in_if`·`reason`·`fw_action`·`direction`·`proto`·`src_port` | `extra` | |
+
+통과(`pass`) 줄은 match가 맞지 않아 `syslog_generic` 이벤트로 저장된다(`fw_blocked`와 방화벽 탐지 규칙에는 들어가지 않는다). 통과 로그가 많으면 방화벽 규칙의 Log 옵션으로 줄인다. 차단 줄 모양인데 나머지가 맞지 않으면 `MISSING_FIELD`. 한계: 포트는 dst 뒤의 두 숫자로 판단하므로, 그 자리에 숫자 두 개가 오는 드문 프로토콜은 포트로 잘못 읽을 수 있다.
+
+**탐지 규칙**(같은 이름이 있으면 넣지 않음)
+
+| 이름 | 방식 | 조건 | 등급 | 억제 | ATT&CK |
+|---|---|---|---|---|---|
+| 방화벽 차단 반복 | THRESHOLD | `fw_blocked`, 출발지 IP별 60초 안에 30회 초과 | MEDIUM | 600초 | T1046 |
+| 관리 포트 접근 차단 | CONDITION | `fw_blocked` 이고 `dest_port` ∈ {22, 23, 445, 1433, 3306, 3389, 5432} | MEDIUM | 600초 | T1021 |
+
+인터넷에 붙은 외부 방화벽은 차단이 늘 많으므로, 운영하면서 웹 **위협 탐지 규칙**에서 임계 횟수를 올리거나 **예외**(`source_ip`에 CIDR)를 넣어 조정한다.
+
+**검증(2026-12-14)**: IPv4 TCP·UDP 거부·ICMP, IPv6, RFC5424 헤더, `pass` 줄, 다른 program, 깨진 줄을 `parser.engine`에 넣어 위 표대로 나뉘는 것을 확인했다(`tests/test_parse_opnsense.py`와 같은 내용). 실제 OPNsense에서 받은 줄과 16을 적용한 DB의 탐지는 아직 확인하지 못했다.
 
 ---
 

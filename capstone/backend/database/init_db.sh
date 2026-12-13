@@ -28,9 +28,9 @@ TEST_DB=${TEST_DB:-siren_test}
 for v in "$APP_ROLE" "$OWNER" "$TEST_DB"; do   # SQL 에 그대로 들어가므로 식별자 형식만 허용
     [[ "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "롤/DB 이름 형식 오류: $v"; exit 1; }
 done
-ALL=(01 02 04 05 06 07 08 09 10 11 12 13 14 15 99)
+ALL=(01 02 04 05 06 07 08 09 10 11 12 13 14 15 16 99)
 # 이미 만든 DB 에 다시 실행해도 안전한 파일 (01 · 02 · 04 · 05 는 CREATE TABLE 이라 처음 한 번만). 설치기 업그레이드가 쓴다
-RERUN=(06 07 08 09 10 11 12 13 14 15 99)
+RERUN=(06 07 08 09 10 11 12 13 14 15 16 99)
 # 슈퍼유저(또는 DB 관리자)로 psql 을 실행하는 명령. 설치기는 원격 DB 면 'psql -h … -U …', 로컬이면 'runuser -u postgres -- psql'
 read -r -a PSQL <<< "${SIREN_PSQL:-sudo -u postgres psql}"
 

@@ -56,7 +56,7 @@ sudo ./install.sh --upgrade
 ```
 
 서비스 중지 → DB 관리자 권한으로 `pg_dump` 백업(`/var/backups/siren/<시각>.dump`) → 프로그램 · 가상환경 교체
-(이전 것은 `*.prev`) → 다시 실행해도 안전한 SQL(06–15, 99)만 적용 → 시작. 교체 뒤 실패하면 이전 프로그램으로 되돌리고
+(이전 것은 `*.prev`) → 다시 실행해도 안전한 SQL(06–16, 99)만 적용 → 시작. 교체 뒤 실패하면 이전 프로그램으로 되돌리고
 서비스를 다시 시작합니다 (DB 는 백업에서 수동 복원). 01 · 02 · 04 · 05 는 처음 설치 때만 적용됩니다.
 그 파일의 테이블을 바꾸는 변경은 새 번호의 SQL 파일(멱등)로 추가해야 합니다.
 
@@ -70,6 +70,16 @@ sudo ./install.sh --upgrade
 3. SIEM 웹 **수집 대상** 에 센서 IP(보내는 쪽)를 SYSLOG / TCP / 514 로 등록. 미등록 IP 는 받지 않습니다.
 
 자세한 내용은 `docs/SIEM_기술명세.md` 9.16.
+
+## 방화벽(OPNsense · pfSense) 차단 로그 받기
+
+`16_opnsense.sql` 이 `filterlog` 차단 · 거부 줄을 `fw_blocked` 이벤트로 받는 파싱 규칙과 탐지 규칙 `방화벽 차단 반복` · `관리 포트 접근 차단` 을 넣습니다 (설치 · 업그레이드 때 자동 적용).
+
+1. OPNsense **System › Settings › Logging › Remote**: Transport `TCP(4)`, Applications `filter`, Hostname `<SIEM IP>`, Port `514`
+2. 남길 방화벽 규칙의 **Log** 옵션을 켭니다 (통과 줄은 일반 syslog 로만 남습니다)
+3. SIEM 웹 **수집 대상** 에 방화벽의 관리망 IP 를 SYSLOG / TCP / 514 로 등록
+
+자세한 내용은 `docs/SIEM_기술명세.md` 9.17.
 
 ## 제거
 

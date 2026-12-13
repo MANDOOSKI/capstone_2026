@@ -17,16 +17,45 @@ const GROUPS = [
   { code: 'USER_ACCOUNT', label: '사용자 계정' },
   { code: 'TARGET', label: '수집 대상' },
 ]
+// 조건 필드 · 연산자 (서버 검증: backend/services/rules.py FIELDS · OPS). extra.* 는 파싱 규칙이 뽑은 값
+const FIELDS = ['source_ip', 'dest_ip', 'dest_port', 'user_account', 'host_name', 'target_id', 'event_time', 'extra.']
+const OPS = [
+  { code: 'eq', label: '같음', hint: '값' },
+  { code: 'ne', label: '다름', hint: '값' },
+  { code: 'contains', label: '포함', hint: '찾을 문자열' },
+  { code: 'regex', label: '정규식', hint: '예: ^admin' },
+  { code: 'in', label: '목록 중 하나', hint: '쉼표로 구분: 1, 2' },
+  { code: 'between', label: '범위 안', hint: '시작-끝 (끝 제외): 1-1024' },
+  { code: 'not_between', label: '범위 밖', hint: '시작-끝: 1-1024' },
+  { code: 'hour_between', label: '시각 범위 안', hint: '시-시 (KST): 9-18' },
+  { code: 'hour_not_between', label: '시각 범위 밖', hint: '시-시 (KST): 9-18' },
+]
+const HOUR_OPS = ['hour_between', 'hour_not_between']
+const splitList = (text) => text.split(',').map((x) => x.trim()).filter(Boolean)
+// 서버 값 → 폼 행 (목록은 쉼표 문자열로). orig: 손대지 않은 목록은 원래 값 그대로 보낸다(요소 안의 쉼표 · 공백 보존)
+const toCondRows = (list) => (list ?? []).map((c) => {
+  const value = Array.isArray(c.value) ? c.value.join(', ') : String(c.value ?? '')
+  return { field: c.field, op: c.op, value, orig: { op: c.op, value, list: c.value } }
+})
+const toExceptRows = (obj) => Object.entries(obj ?? {}).map(([field, values]) => {
+  const value = (values ?? []).join(', ')
+  return { field, value, orig: { value, list: values ?? [] } }
+})
+// 폼 행 → 목록. 원래 목록에서 바뀌지 않았으면 원래 값을 쓴다
+const rowList = (row) => (row.orig && row.orig.value === row.value && Array.isArray(row.orig.list) ? row.orig.list : splitList(row.value))
 const ALERT_STATUS = { NEW: '미확인', ACK: '확인', RESOLVED: '처리 완료' }
 const EMPTY_FORM = {
   name: '', description: '', detect_method: 'THRESHOLD', log_type_code: 'AUTH', event_type_code: '',
   group_by: 'SOURCE_IP', window_min: '5', threshold_count: '10', severity: 'HIGH',
+  conditions: [], exceptions: [], suppress_sec: '0', mitre_technique: '',
 }
 
 const sev = (code) => SEVERITIES.find((s) => s.code === code) ?? { label: code, cls: 'info' }
 const methodName = (code) => METHODS.find((m) => m.code === code)?.label ?? code
 const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
 
+const condRow = { display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) auto', gap: 6, marginBottom: 6 }
+const exceptRow = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr) auto', gap: 6, marginBottom: 6 }
 const twoCol = { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12 }
 
 export default function RulesPage({ me }) {
@@ -94,17 +123,31 @@ export default function RulesPage({ me }) {
       window_min: r.time_window_sec ? String(r.time_window_sec / 60) : '5',
       threshold_count: r.threshold_count ? String(r.threshold_count) : '10',
       severity: r.severity,
+      conditions: toCondRows(r.conditions), exceptions: toExceptRows(r.exceptions),
+      suppress_sec: String(r.suppress_sec ?? 0), mitre_technique: r.mitre_technique ?? '',
     })
   }
 
+  // 조건 · 예외 행 편집 (key: 'conditions' | 'exceptions')
+  const setRow = (key, i, patch) => setForm({ ...form, [key]: form[key].map((row, j) => (j === i ? { ...row, ...patch } : row)) })
+  const addRow = (key, row) => setForm({ ...form, [key]: [...form[key], row] })
+  const removeRow = (key, i) => setForm({ ...form, [key]: form[key].filter((_, j) => j !== i) })
+
   async function submit(e) {
     e.preventDefault()
-    // 폼에 없는 항목(추가 조건 · 예외 · 중복 억제 · ATT&CK)은 수정 시 기존 값을 유지
-    const base = editing
-      ? { conditions: editing.conditions, exceptions: editing.exceptions, suppress_sec: editing.suppress_sec, mitre_technique: editing.mitre_technique }
-      : {}
+    // 값은 자르지 않는다 (regex · contains 의 앞뒤 공백도 조건이다). 서버도 그대로 저장
+    const conditions = form.conditions.map((c) => ({
+      field: c.field.trim(), op: c.op,
+      value: c.op === 'in' ? (c.orig?.op === 'in' ? rowList(c) : splitList(c.value)) : c.value,
+    }))
+    const exceptions = {}
+    for (const x of form.exceptions) {
+      const field = x.field.trim()
+      if (field) exceptions[field] = [...(exceptions[field] ?? []), ...rowList(x)]
+    }
     const payload = {
-      ...base,
+      conditions, exceptions, suppress_sec: form.suppress_sec === '' ? 0 : form.suppress_sec,
+      mitre_technique: form.mitre_technique,
       name: form.name, description: form.description, detect_method: form.detect_method,
       log_type_code: form.log_type_code, event_type_code: form.event_type_code, group_by: form.group_by,
       time_window_sec: threshold ? Math.round(Number(form.window_min) * 60) : null,
@@ -224,6 +267,45 @@ export default function RulesPage({ me }) {
             <div style={twoCol}>
               <div className="field"><label htmlFor="rw">시간 창 (분)</label><input id="rw" name="window_min" type="number" min="1" disabled={!threshold} value={form.window_min} onChange={change} /></div>
               <div className="field"><label htmlFor="rc">임계 횟수 (초과 시 탐지)</label><input id="rc" name="threshold_count" type="number" min="1" disabled={!threshold} value={form.threshold_count} onChange={change} /></div>
+            </div>
+            <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend>추가 조건 <span className="muted small">(모두 만족해야 탐지)</span></legend>
+              {form.conditions.map((c, i) => {
+                const op = OPS.find((o) => o.code === c.op)
+                return (
+                  <div key={i} style={condRow}>
+                    <input aria-label={`조건 ${i + 1} 필드`} list="rule-fields" required maxLength={100} placeholder="필드 (예: extra.sid)"
+                           value={c.field} onChange={(e) => setRow('conditions', i, { field: e.target.value,
+                             op: e.target.value === 'event_time' ? 'hour_between' : HOUR_OPS.includes(c.op) ? 'eq' : c.op })} />
+                    <select aria-label={`조건 ${i + 1} 연산자`} value={c.op} onChange={(e) => setRow('conditions', i, { op: e.target.value })}>
+                      {OPS.filter((o) => HOUR_OPS.includes(o.code) === (c.field === 'event_time'))
+                        .map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+                    </select>
+                    <input aria-label={`조건 ${i + 1} 값`} required placeholder={op?.hint} value={c.value}
+                           onChange={(e) => setRow('conditions', i, { value: e.target.value })} />
+                    <button type="button" className="btn sm" aria-label={`조건 ${i + 1} 삭제`} onClick={() => removeRow('conditions', i)}>✕</button>
+                  </div>
+                )
+              })}
+              <datalist id="rule-fields">{FIELDS.map((f) => <option key={f} value={f} />)}</datalist>
+              <div><button type="button" className="btn sm" onClick={() => addRow('conditions', { field: '', op: 'eq', value: '' })}>조건 추가</button></div>
+            </fieldset>
+            <fieldset className="field" style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend>예외 <span className="muted small">(값이 목록 중 하나면 탐지 제외 · IP 필드는 CIDR 가능)</span></legend>
+              {form.exceptions.map((x, i) => (
+                <div key={i} style={exceptRow}>
+                  <input aria-label={`예외 ${i + 1} 필드`} list="rule-fields" required maxLength={100} placeholder="필드 (예: source_ip)"
+                         value={x.field} onChange={(e) => setRow('exceptions', i, { field: e.target.value })} />
+                  <input aria-label={`예외 ${i + 1} 값`} required placeholder="쉼표로 구분: 10.0.0.0/8, 192.168.1.5" value={x.value}
+                         onChange={(e) => setRow('exceptions', i, { value: e.target.value })} />
+                  <button type="button" className="btn sm" aria-label={`예외 ${i + 1} 삭제`} onClick={() => removeRow('exceptions', i)}>✕</button>
+                </div>
+              ))}
+              <div><button type="button" className="btn sm" onClick={() => addRow('exceptions', { field: 'source_ip', value: '' })}>예외 추가</button></div>
+            </fieldset>
+            <div style={twoCol}>
+              <div className="field"><label htmlFor="rs">중복 억제 (초)</label><input id="rs" name="suppress_sec" type="number" min="0" value={form.suppress_sec} onChange={change} /></div>
+              <div className="field"><label htmlFor="rm">ATT&amp;CK 기법</label><input id="rm" name="mitre_technique" type="text" maxLength={20} placeholder="예: T1110" value={form.mitre_technique} onChange={change} /></div>
             </div>
             <div className="field"><label htmlFor="rgr">기본 위험 등급</label>
               <select id="rgr" name="severity" value={form.severity} onChange={change}>

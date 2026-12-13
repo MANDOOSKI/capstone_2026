@@ -168,7 +168,7 @@ if [[ $UPGRADE -eq 1 ]]; then
     while IFS='=' read -r k v; do
         [[ "$k" =~ ^(OS|DB_MODE|DB_HOST|DB_PORT|DB_NAME|DB_APP_USER|DB_OWNER|DB_ADMIN_USER|SERVER_NAME)$ ]] && printf -v "$k" '%s' "$v"
     done < "$ETC/install.conf"
-    APP_DB_PW=$(grep -E '^DB_PASSWORD=[0-9a-f]+$' "$ETC/siren.env" | cut -d= -f2-) || die "siren.env 의 DB_PASSWORD 를 읽지 못했습니다."
+    APP_DB_PW=$(grep -E '^DB_PASSWORD=[A-Za-z0-9_.:@%+,/=~^!*&()-]+$' "$ETC/siren.env" | cut -d= -f2-) || die "siren.env 의 DB_PASSWORD 를 읽지 못했습니다 (공백 · 따옴표 · \\ · \$ · # · \` 는 쓸 수 없음)."
 else
     ask DB_MODE "DB 위치 (local / remote)" "${SIREN_DB_MODE:-local}"
     ask DB_NAME "DB 이름" "${SIREN_DB_NAME:-siren}"
@@ -565,7 +565,7 @@ if [[ $UPGRADE -eq 0 && $ADMIN_LATER == yes ]]; then
 elif [[ $UPGRADE -eq 0 ]]; then
     log "첫 관리자 계정: $ADMIN_LOGIN"
     # siren.env 를 셸로 읽지 않고 필요한 키만 (값은 형식 검사된 것)
-    mapfile -t envs < <(grep -E '^(SECRET_KEY|DB_HOST|DB_PORT|DB_NAME|DB_USER|DB_PASSWORD|APP_PROFILE|SIREN_SYSLOG_ENABLED)=[A-Za-z0-9_.:-]*$' "$ETC/siren.env")
+    mapfile -t envs < <(grep -E '^(SECRET_KEY|DB_HOST|DB_PORT|DB_NAME|DB_USER|DB_PASSWORD|APP_PROFILE|SIREN_SYSLOG_ENABLED)=[A-Za-z0-9_.:@%+,/=~^!*&()-]*$' "$ETC/siren.env")
     # 비밀번호는 명령줄이 아니라 표준 입력으로. setsid 로 제어 터미널을 떼야 click(getpass)이 표준 입력을 읽는다
     if ! printf '%s\n%s\n' "$ADMIN_PW" "$ADMIN_PW" \
         | (cd "$PREFIX/app/backend" && env -i PATH="$PATH" LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 "${envs[@]}" \
