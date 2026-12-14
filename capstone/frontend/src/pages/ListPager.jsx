@@ -1,4 +1,4 @@
-// 목록 공통: 표시 개수 선택 + 페이지 번호 이동 (위협 탐지 규칙 · 로그 수집 관리)
+// 목록 공통: 표시 개수 선택 + 페이지 번호 이동 (규칙 · 수집 대상 · 로그 분석 · 경보)
 import { useState } from 'react'
 
 export const PAGE_SIZES = [10, 20, 50, 100]
@@ -13,6 +13,11 @@ export function usePaged(list, initial = 20) {
     rows: list.slice(cur * size, cur * size + size), page: cur, pages, size, total: list.length,
     setPage, setSize: (n) => { setSize(n); setPage(0) },
   }
+}
+
+// 서버가 페이지를 나눠 주는 목록 (page · size 를 쿼리로 보냄). 개수를 바꾸면 첫 페이지로
+export function serverPaged(page, setPage, size, setSize, total) {
+  return { page, pages: Math.max(1, Math.ceil(total / size)), size, total, setPage, setSize: (n) => { setSize(n); setPage(0) } }
 }
 
 export function SizeSelect({ p, label = '표시 개수' }) {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { serverPaged, SizeSelect, PageNumbers } from './ListPager.jsx'
 
 const SEVERITIES = [
   { code: 'CRITICAL', label: 'Critical', cls: 'crit' },
@@ -14,7 +15,6 @@ const STATUS = {
   REJECTED: { label: '반려', cls: 'crit' },
   CANCELED: { label: '취소', cls: 'info' },
 }
-const PAGE_SIZE = 50
 const HIST_SIZE = 20
 const RELATED_SIZE = 20
 const REASON_MAX = 500   // 서버 400 메시지에 한도(N자)가 오면 그 값으로 바꾼다
@@ -57,6 +57,7 @@ export default function AnalysisPage({ me }) {
   const [input, setInput] = useState({ from: kstDate(6), to: kstDate(), log_type: '', severity: '' })   // from · to 필수: 기본 최근 7일
   const [search, setSearch] = useState(input)
   const [page, setPage] = useState(0)
+  const [size, setSize] = useState(20)
   const [list, setList] = useState({ content: [], total: 0 })
   const [listError, setListError] = useState('')
   const [selId, setSelId] = useState(hashThreat)
@@ -92,14 +93,14 @@ export default function AnalysisPage({ me }) {
   }, [])
 
   useEffect(() => {
-    api('/analysis/threats?' + query({ ...search, page, size: PAGE_SIZE }))
+    api('/analysis/threats?' + query({ ...search, page, size }))
       .then((l) => {
         setList(l)
         setListError('')
         setSelId((cur) => cur ?? l.content[0]?.threat_id ?? null)
       })
       .catch((e) => setListError(e.message))
-  }, [search, page, tick])
+  }, [search, page, size, tick])
 
   useEffect(() => {
     if (selId == null) return
@@ -176,6 +177,7 @@ export default function AnalysisPage({ me }) {
   }
 
   const ev = fresh?.evidence
+  const listPaged = serverPaged(page, setPage, size, setSize, list.total)
   return (
     <>
       <header className="page-header" style={{ alignItems: 'flex-end' }}>
@@ -206,6 +208,7 @@ export default function AnalysisPage({ me }) {
 
       <div className="split">
         <div className="card" style={{ flex: '1 1 420px', padding: '8px 0' }}>
+          <div className="row" style={{ justifyContent: 'flex-end', padding: '4px 12px 8px' }}><SizeSelect p={listPaged} /></div>
           <div className="scroll">
             <table>
               <thead><tr><th>발생 시각</th><th>이벤트</th><th>유형</th><th>위험 등급</th></tr></thead>
@@ -230,7 +233,7 @@ export default function AnalysisPage({ me }) {
               </tbody>
             </table>
           </div>
-          <Pager page={page} size={PAGE_SIZE} total={list.total} onPage={setPage} />
+          <PageNumbers p={listPaged} />
         </div>
 
         <div style={{ flex: '999 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>

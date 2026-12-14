@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { serverPaged, SizeSelect, PageNumbers } from './ListPager.jsx'
 
 const SEVERITIES = [
   { code: 'CRITICAL', label: 'Critical', cls: 'crit' },
@@ -14,7 +15,6 @@ const STATES = {
   ACK: { label: '확인', cls: 'st-ack', next: 'RESOLVED', nextLabel: '처리 완료' },
   RESOLVED: { label: '처리 완료', cls: 'st-done' },
 }
-const PAGE_SIZE = 50
 
 const sev = (code) => SEVERITIES.find((s) => s.code === code) ?? { label: code, cls: 'info' }
 const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
@@ -24,6 +24,7 @@ export default function AlertsPage() {
   const [search, setSearch] = useState({ severity: '', from: '', to: '' })   // 검색 버튼으로 적용된 조건
   const [input, setInput] = useState({ severity: '', from: '', to: '' })     // 입력 중인 조건
   const [page, setPage] = useState(0)
+  const [size, setSize] = useState(20)
   const [list, setList] = useState({ content: [], total: 0 })
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState('')
@@ -35,7 +36,7 @@ export default function AlertsPage() {
     if (filter === 'fp') lq.set('is_false_positive', 'true')
     else if (filter !== 'all') lq.set('status', filter)
     lq.set('page', page)
-    lq.set('size', PAGE_SIZE)
+    lq.set('size', size)
     try {
       const [l, s] = await Promise.all([api('/alerts?' + lq), api('/alerts/summary?' + q)])
       setList(l)
@@ -46,7 +47,7 @@ export default function AlertsPage() {
     }
   }
 
-  useEffect(() => { load() }, [filter, search, page])
+  useEffect(() => { load() }, [filter, search, page, size])
 
   const chips = [
     ['all', '전체', summary?.total],
@@ -88,7 +89,7 @@ export default function AlertsPage() {
   }
 
   const changeInput = (e) => setInput({ ...input, [e.target.name]: e.target.value })
-  const lastPage = Math.max(Math.ceil(list.total / PAGE_SIZE) - 1, 0)
+  const paged = serverPaged(page, setPage, size, setSize, list.total)
 
   return (
     <>
@@ -120,6 +121,7 @@ export default function AlertsPage() {
       {error && <p className="error" role="alert">{error}</p>}
 
       <div className="card" style={{ padding: '8px 0' }}>
+        <div className="row" style={{ justifyContent: 'flex-end', padding: '4px 12px 8px' }}><SizeSelect p={paged} /></div>
         <div className="scroll">
           <table>
             <thead><tr><th>경보 ID</th><th>발생 시각</th><th>위험 등급</th><th>탐지 내용</th><th>상태</th><th>오탐</th><th><span className="sr-only">처리</span></th></tr></thead>
@@ -149,13 +151,7 @@ export default function AlertsPage() {
             </tbody>
           </table>
         </div>
-        {list.total > PAGE_SIZE && (
-          <div className="row" style={{ justifyContent: 'flex-end', alignItems: 'center', padding: '12px 12px 4px' }}>
-            <span className="muted small">{page + 1} / {lastPage + 1} 페이지 · 총 {list.total}건</span>
-            <button className="btn sm" disabled={page === 0} onClick={() => setPage(page - 1)}>이전</button>
-            <button className="btn sm" disabled={page >= lastPage} onClick={() => setPage(page + 1)}>다음</button>
-          </div>
-        )}
+        <PageNumbers p={paged} />
       </div>
     </>
   )
