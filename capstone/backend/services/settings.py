@@ -11,14 +11,14 @@ from services.common import config_value
 log = logging.getLogger(__name__)
 _lock = threading.Lock()
 _cache = {}
-_loaded_at = 0.0
+_loaded_at = None   # None = 아직 안 읽음. 0.0 이면 부팅 직후(monotonic < 캐시 시간)에 한 번도 읽지 않는다
 
 
 def get(conn, key):
     """설정값 하나. 없는 키면 KeyError (초기값은 06_system_setting.sql 시드)."""
     global _cache, _loaded_at
     with _lock:
-        if time.monotonic() - _loaded_at > config_value('SETTINGS_CACHE_SEC'):
+        if _loaded_at is None or time.monotonic() - _loaded_at > config_value('SETTINGS_CACHE_SEC'):
             rows = conn.execute('SELECT setting_key, setting_value FROM system_setting').fetchall()
             _cache = {r['setting_key']: r['setting_value'] for r in rows}
             _loaded_at = time.monotonic()
@@ -38,4 +38,4 @@ def clear_cache():
     """설정 변경 직후(영역 8)나 테스트에서 바로 반영할 때."""
     global _loaded_at
     with _lock:
-        _loaded_at = 0.0
+        _loaded_at = None

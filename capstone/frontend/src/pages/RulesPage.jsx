@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
+import { PageNumbers, SizeSelect, hashQuery, usePaged } from './ListPager.jsx'
 
 const SEVERITIES = [
   { code: 'CRITICAL', label: 'Critical', cls: 'crit' },
@@ -76,6 +77,23 @@ export default function RulesPage({ me }) {
   const [threats, setThreats] = useState([])
   const [sel, setSel] = useState(null)           // 선택한 위협 이벤트 ID
   const [detail, setDetail] = useState(null)
+  // 등록 · 수정은 별도 페이지: #rules?new / #rules?edit=<id>
+  const readRoute = () => { const q = hashQuery(); return q.has('new') ? 'new' : (Number(q.get('edit')) || null) }
+  const [route, setRoute] = useState(readRoute)
+  const paged = usePaged(rules)
+
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  // 페이지가 바뀌면 폼을 채운다. 수정 중 목록이 다시 와도 입력 중인 값은 덮지 않는다
+  useEffect(() => {
+    setError('')
+    if (route === 'new') { setEditing(null); setForm(EMPTY_FORM) }
+    else if (route) { const r = rules.find((x) => x.rule_id === route); if (r && editing?.rule_id !== r.rule_id) fillForm(r) }
+  }, [route, rules])
 
   async function loadRules() {
     try {
@@ -111,14 +129,11 @@ export default function RulesPage({ me }) {
   const change = (e) => setForm({ ...form, [e.target.name]: e.target.value })
   const threshold = form.detect_method === 'THRESHOLD'
 
-  function startNew() {
-    setTab('rules')
-    setEditing(null)
-    setForm(EMPTY_FORM)
-    setError('')
-  }
+  const goList = () => { location.hash = 'rules' }
+  const startNew = () => { location.hash = 'rules?new' }
+  const startEdit = (r) => { location.hash = `rules?edit=${r.rule_id}` }
 
-  function startEdit(r) {
+  function fillForm(r) {
     setEditing(r)
     setError('')
     setForm({
@@ -162,7 +177,7 @@ export default function RulesPage({ me }) {
     try {
       if (editing) await api(`/rules/${editing.rule_id}`, { method: 'PUT', body: JSON.stringify(payload) })
       else await api('/rules', { method: 'POST', body: JSON.stringify(payload) })
-      startNew()
+      goList()
       loadRules()
     } catch (err) {
       setError(err.message)
@@ -182,7 +197,6 @@ export default function RulesPage({ me }) {
     if (!confirm(`'${r.name}' 규칙을 삭제할까요?\n삭제된 규칙은 탐지에 적용되지 않으며, 과거 탐지 결과는 보존됩니다.`)) return
     try {
       await api(`/rules/${r.rule_id}`, { method: 'DELETE' })
-      if (editing?.rule_id === r.rule_id) startNew()
       loadRules()
     } catch (e) {
       setError(e.message)
@@ -198,25 +212,29 @@ export default function RulesPage({ me }) {
           <h1>위협 탐지 규칙</h1>
           <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>활성화된 규칙만 정규화 이벤트에 적용 · 조건 충족 시 위협 이벤트와 경보 생성</div>
         </div>
-        {isAdmin && <button className="btn pri" onClick={startNew}>규칙 등록</button>}
+        {isAdmin && !route && <button className="btn pri" onClick={startNew}>규칙 등록</button>}
       </header>
 
-      <div className="tabs" role="tablist" aria-label="탐지 탭">
+      {!route && <div className="tabs" role="tablist" aria-label="탐지 탭">
         <button role="tab" className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>탐지 규칙 <span className="muted">{rules.length}</span></button>
         <button role="tab" className={tab === 'results' ? 'on' : ''} onClick={() => setTab('results')}>탐지 결과</button>
-      </div>
+      </div>}
 
       {error && <p className="error" role="alert">{error}</p>}
 
-      {tab === 'rules' && (
+      {!route && tab === 'rules' && (
         <div className="split">
-          <div className="card" style={{ flex: '999 1 560px', padding: '8px 0' }}>
+          <div className="card" style={{ flex: '1 1 100%', padding: '8px 0' }}>
+            <div className="card-head" style={{ padding: '4px 12px 0', marginBottom: 4 }}>
+              <span className="muted small">활성 {rules.filter((r) => r.is_active).length} / 전체 {rules.length}</span>
+              <SizeSelect p={paged} />
+            </div>
             <div className="scroll">
               <table>
                 <thead><tr><th>규칙 이름</th><th>탐지 방식</th><th>조건 · 임계값</th><th>기본 등급</th><th>상태</th><th><span className="sr-only">작업</span></th></tr></thead>
                 <tbody>
-                  {rules.map((r) => (
-                    <tr key={r.rule_id} className={editing?.rule_id === r.rule_id ? 'sel' : undefined}>
+                  {paged.rows.map((r) => (
+                    <tr key={r.rule_id}>
                       <td><div style={{ fontWeight: 600 }}>{r.name}</div><div className="muted small">{r.description}</div></td>
                       <td>{methodName(r.detect_method)}</td>
                       <td className="mono" style={{ fontSize: 12 }}>{r.condition_text}</td>
@@ -235,14 +253,24 @@ export default function RulesPage({ me }) {
                 </tbody>
               </table>
             </div>
+            <PageNumbers p={paged} />
           </div>
+        </div>
+      )}
+
+      {route && (
+        <div className="split">
           {!isAdmin ? (
-            <div className="card" style={{ flex: '1 1 340px' }}>
+            <div className="card" style={{ flex: '1 1 100%' }}>
               <p className="muted" style={{ margin: 0 }}>탐지 규칙 변경은 관리자만 할 수 있습니다</p>
             </div>
           ) : (
-          <form className="card stack" style={{ flex: '1 1 340px', gap: 12 }} aria-label={editing ? '탐지 규칙 수정' : '탐지 규칙 등록'} onSubmit={submit}>
-            <h2>{editing ? `규칙 수정 (v${editing.version})` : '규칙 등록'}</h2>
+          <form className="card stack" style={{ flex: '1 1 100%', maxWidth: 820, gap: 12 }} aria-label={editing ? '탐지 규칙 수정' : '탐지 규칙 등록'} onSubmit={submit}>
+            <div className="card-head" style={{ marginBottom: 0 }}>
+              <h2>{editing ? `규칙 수정 (v${editing.version})` : '규칙 등록'}</h2>
+              <button type="button" className="btn sm" onClick={goList}>← 목록으로</button>
+            </div>
+            {route !== 'new' && !editing && <p className="muted" role="status">규칙을 불러오는 중이거나 찾을 수 없습니다.</p>}
             <div className="field"><label htmlFor="rn">규칙 이름 (필수)</label><input id="rn" name="name" type="text" required maxLength={100} placeholder="예: SSH 반복 인증 실패" value={form.name} onChange={change} /></div>
             <div className="field"><label htmlFor="rd">설명</label><textarea id="rd" name="description" maxLength={500} placeholder="규칙의 목적" style={{ minHeight: 64 }} value={form.description} onChange={change} /></div>
             <div className="field"><label htmlFor="rk">탐지 방식</label>
@@ -320,13 +348,13 @@ export default function RulesPage({ me }) {
               <select id="rgr" name="severity" value={form.severity} onChange={change}>
                 {SEVERITIES.map((s) => <option key={s.code} value={s.code}>{s.label}</option>)}
               </select></div>
-            <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn" onClick={startNew}>취소</button><button type="submit" className="btn pri">{editing ? '저장' : '등록'}</button></div>
+            <div className="row" style={{ justifyContent: 'flex-end' }}><button type="button" className="btn" onClick={goList}>취소</button><button type="submit" className="btn pri">{editing ? '저장' : '등록'}</button></div>
           </form>
           )}
         </div>
       )}
 
-      {tab === 'results' && (
+      {!route && tab === 'results' && (
         <div className="split">
           <div className="card" style={{ flex: '999 1 560px', padding: '8px 0' }}>
             <div className="scroll">

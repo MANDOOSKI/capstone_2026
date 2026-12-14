@@ -258,6 +258,7 @@ export default function AnalysisPage({ me }) {
                   <div style={kvGrid}>
                     <span className="muted">탐지 시각</span><span className="mono">{formatTime(cur.detected_at)}</span>
                     <span className="muted">발생 구간</span><span className="mono">{formatTime(fresh?.first_event_time ?? cur.first_event_time)} ~ {formatTime(fresh?.last_event_time ?? cur.last_event_time)}</span>
+                    <span className="muted">발생 서버</span><span className="mono">{cur.host_name ?? '-'}{cur.target_name && <span className="muted"> · 수집 대상 {cur.target_name} ({cur.target_ip})</span>}</span>
                     <span className="muted">출발지 IP</span><span className="mono">{cur.source_ip ?? '-'}</span>
                     <span className="muted">사용자 계정</span><span className="mono">{account(cur)}</span>
                     <span className="muted">탐지 규칙</span><span><a href="#rules">{cur.rule_name ?? '-'}</a></span>

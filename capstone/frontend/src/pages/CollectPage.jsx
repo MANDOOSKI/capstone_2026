@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PageNumbers, SizeSelect, hashQuery, usePaged } from './ListPager.jsx'
 import { api } from '../api.js'
 
 const METHODS = [
@@ -86,14 +87,26 @@ export default function CollectPage({ me, policy }) {
 
   const change = (e) => setForm({ ...form, [e.target.name]: e.target.value })
 
-  function startNew() {
-    setTab('targets')
-    setEditing(null)
-    setForm(EMPTY_FORM)
+  // 등록 · 수정은 별도 페이지: #collect?new / #collect?edit=<id>
+  const readRoute = () => { const q = hashQuery(); return q.has('new') ? 'new' : (Number(q.get('edit')) || null) }
+  const [route, setRoute] = useState(readRoute)
+  useEffect(() => {
+    const onHash = () => setRoute(readRoute())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+  useEffect(() => {
     setError('')
-  }
+    if (route === 'new') { setEditing(null); setForm(EMPTY_FORM) }
+    else if (route) { const t = targets.find((x) => x.target_id === route); if (t && editing?.target_id !== t.target_id) fillForm(t) }
+  }, [route, targets])
 
-  function startEdit(t) {
+  const page = location.hash.slice(1).split('?')[0] || 'collect'
+  const goList = () => { location.hash = page }
+  const startNew = () => { location.hash = `${page}?new` }
+  const startEdit = (t) => { location.hash = `${page}?edit=${t.target_id}` }
+
+  function fillForm(t) {
     setEditing(t)
     setForm({ name: t.name, ip_address: t.ip_address, description: t.description ?? '',
               log_type_code: t.log_type_code, collect_method: t.collect_method,
@@ -113,7 +126,7 @@ export default function CollectPage({ me, policy }) {
       } else {
         await api('/collect-targets', { method: 'POST', body: JSON.stringify(body) })
       }
-      startNew()
+      goList()
       load()
     } catch (e) {
       setError(e.message)
@@ -156,6 +169,7 @@ export default function CollectPage({ me, policy }) {
 
   const q = search.trim()
   const shown = targets.filter((t) => t.name.includes(q) || t.ip_address.includes(q))
+  const paged = usePaged(shown)
   const syslog = collector?.alive ? collector.message?.syslog : null
   const portHint = syslog?.port
     ? `수집기 수신 포트: ${syslog.port} (${(syslog.protocols ?? []).join('/')})`
@@ -169,26 +183,30 @@ export default function CollectPage({ me, policy }) {
           <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>수집 대상 등록 · 자동/수동 수집 · 수집 상태 및 이력</div>
         </div>
         <div className="row">
-          {isAdmin && <button className="btn pri" onClick={startNew}>수집 대상 등록</button>}
+          {isAdmin && !route && <button className="btn pri" onClick={startNew}>수집 대상 등록</button>}
         </div>
       </header>
 
-      <div className="tabs" role="tablist" aria-label="수집 관리 탭">
+      {!route && <div className="tabs" role="tablist" aria-label="수집 관리 탭">
         <button role="tab" aria-selected={tab === 'targets'} className={tab === 'targets' ? 'on' : ''} onClick={() => setTab('targets')}>수집 대상</button>
         <button role="tab" aria-selected={tab === 'status'} className={tab === 'status' ? 'on' : ''} onClick={() => setTab('status')}>수집 상태</button>
         <button role="tab" aria-selected={tab === 'history'} className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')}>수집 이력</button>
-      </div>
+      </div>}
 
-      {tab === 'targets' && (
+      {!route && tab === 'targets' && (
         <div className="split">
-          <div className="card" style={{ flex: '999 1 560px' }}>
+          <div className="card" style={{ flex: '1 1 100%' }}>
             <div className="card-head">
               <h2>등록된 수집 대상 <span className="muted" style={{ fontWeight: 400 }}>{targets.length}</span></h2>
-              <div style={{ width: 240 }}>
+              <div className="row" style={{ alignItems: 'center', gap: 12 }}>
+                <SizeSelect p={paged} />
+                <div style={{ width: 240 }}>
                 <input type="search" aria-label="대상명 또는 IP 검색" placeholder="대상명 또는 IP 검색"
-                       value={search} onChange={(e) => setSearch(e.target.value)} />
+                       value={search} onChange={(e) => { setSearch(e.target.value); paged.setPage(0) }} />
+                </div>
               </div>
             </div>
+            {error && <p className="error" role="alert" style={{ margin: '0 0 12px' }}>{error}</p>}
             <input ref={fileRef} type="file" hidden aria-hidden="true" tabIndex={-1} onChange={upload} />
             {uploadMsg && (
               <p className={uploadMsg.error ? 'error' : 'muted'} role={uploadMsg.error ? 'alert' : 'status'}
@@ -200,7 +218,7 @@ export default function CollectPage({ me, policy }) {
                   <tr><th>대상명</th><th>IP</th><th>로그 유형</th><th>수집 방식</th><th>최근 수집</th><th>상태</th><th><span className="sr-only">작업</span></th></tr>
                 </thead>
                 <tbody>
-                  {shown.map((t) => {
+                  {paged.rows.map((t) => {
                     const s = stateOf(t)
                     return (
                       <tr key={t.target_id}>
@@ -227,17 +245,27 @@ export default function CollectPage({ me, policy }) {
                 </tbody>
               </table>
             </div>
+            <PageNumbers p={paged} />
           </div>
 
+        </div>
+      )}
+
+      {route && (
+        <div className="split">
           {!isAdmin ? (
-            <div className="card" style={{ flex: '1 1 320px' }}>
+            <div className="card" style={{ flex: '1 1 100%' }}>
               <p className="muted" style={{ margin: 0 }}>수집 대상 관리는 관리자만 할 수 있습니다</p>
               {error && <p className="error" role="alert" style={{ marginTop: 8 }}>{error}</p>}
             </div>
           ) : (
-          <form className="card" style={{ flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 14 }}
+          <form className="card" style={{ flex: '1 1 100%', maxWidth: 760, display: 'flex', flexDirection: 'column', gap: 14 }}
                 aria-label="수집 대상 등록" onSubmit={submit}>
-            <h2 style={{ margin: 0 }}>{editing ? '수집 대상 수정' : '수집 대상 등록'}</h2>
+            <div className="card-head" style={{ marginBottom: 0 }}>
+              <h2 style={{ margin: 0 }}>{editing ? '수집 대상 수정' : '수집 대상 등록'}</h2>
+              <button type="button" className="btn sm" onClick={goList}>← 목록으로</button>
+            </div>
+            {route !== 'new' && !editing && <p className="muted" role="status">대상을 불러오는 중이거나 찾을 수 없습니다.</p>}
             <div className="field"><label htmlFor="tname">대상 이름</label>
               <input id="tname" name="name" placeholder="예: web-01" value={form.name} onChange={change} /></div>
             <div className="field"><label htmlFor="tip">IP</label>
@@ -303,7 +331,7 @@ export default function CollectPage({ me, policy }) {
             )}
             {error && <p className="error" role="alert">{error}</p>}
             <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button type="button" className="btn" onClick={startNew}>취소</button>
+              <button type="button" className="btn" onClick={goList}>취소</button>
               <button type="submit" className="btn pri">{editing ? '저장' : '등록'}</button>
             </div>
           </form>
@@ -311,8 +339,8 @@ export default function CollectPage({ me, policy }) {
         </div>
       )}
 
-      {tab === 'status' && <StatusTab collector={collector} />}
-      {tab === 'history' && <HistoryTab targets={targets} />}
+      {!route && tab === 'status' && <StatusTab collector={collector} />}
+      {!route && tab === 'history' && <HistoryTab targets={targets} />}
     </>
   )
 }

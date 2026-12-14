@@ -29,6 +29,13 @@ _LIST_FROM = """
              WHERE l.threat_id = t.threat_id AND r.event_type_code IS NULL
              ORDER BY l.event_time DESC LIMIT 1) le ON true
       LEFT JOIN event_type et ON et.event_type_code = coalesce(r.event_type_code, le.event_type_code)
+      -- 어디서 나왔나: 로그를 보낸 수집 대상 + 최근 근거 이벤트의 호스트명(Syslog 헤더)
+      LEFT JOIN collect_target ct ON ct.target_id = t.target_id
+      LEFT JOIN LATERAL (
+            SELECT ne.host_name FROM threat_event_link l
+              JOIN normalized_event ne ON ne.event_id = l.event_id AND ne.event_time = l.event_time
+             WHERE l.threat_id = t.threat_id
+             ORDER BY l.event_time DESC LIMIT 1) lh ON true
 """
 
 
@@ -55,6 +62,7 @@ def _rows(conn, tail, args):
         f"""
         SELECT t.*, host(t.source_ip) AS ip, r.name AS rule_name, r.group_by, r.event_type_code AS rule_event_type,
                et.event_type_code, et.name AS event_type_name, a.alert_id, a.alert_no,
+               ct.name AS target_name, host(ct.ip_address) AS target_ip, lh.host_name,
                EXISTS (SELECT 1 FROM severity_override o
                         WHERE o.threat_id = t.threat_id AND o.status = 'PENDING') AS has_pending_override,
                {summary.HAS_MASK_TYPE_SQL}
@@ -79,6 +87,10 @@ def _item(t, show):
         "severity": t["severity"],
         "event_count": t["event_count"],
         "source_ip": t["ip"],
+        "target_id": t["target_id"],
+        "target_name": t["target_name"],
+        "target_ip": t["target_ip"],
+        "host_name": t["host_name"],
         "user_account": None if user_masked else t["user_account"],
         "user_masked": user_masked,
         "group_key": None if group_masked else t["group_key"],
