@@ -174,7 +174,7 @@ sudo ./siren-<버전>-<os>/install.sh --upgrade
 
 기본으로 들어 있는 규칙(sshd · sudo · UFW · iptables · nginx/Apache · Suricata · OPNsense 등)에 없는 장비나 프로그램의 로그는 파싱 규칙을 추가해야 이벤트로 바뀝니다. 웹 화면(로그 조회 · 파싱 › 파싱 규칙)에서 등록해도 되고, 여러 규칙을 한 번에 넣을 때는 아래처럼 SQL로 넣습니다.
 
-**1) 먼저 할 일**
+**1) 준비**
 
 - 웹 화면 로그 수집 관리에서 그 장비의 IP를 수집 대상으로 등록합니다. 등록되지 않은 IP의 로그는 받지 않습니다.
 - 장비에서 SIREN IP의 514/TCP로 Syslog를 보내게 설정합니다.
