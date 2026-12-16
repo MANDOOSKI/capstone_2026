@@ -23,6 +23,8 @@ const kvGrid = { display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12
 const withTarget = (a) => (a.source_target_name ? `${a.title} (${a.source_target_name})` : a.title)
 // 탐지 위치(발생 서버): 로그를 보낸 수집 대상 이름(예: waf01 (웹 방화벽)). 등록 대상이 없으면 근거 로그의 호스트명
 const detectedAt = (a) => a.target_name ?? a.host_name
+// 중복 억제 시간 안에 같은 공격이 반복되면 기존 경보의 위협에 이벤트가 붙는다 → '반복 N회 · 마지막 시각'
+const timeOnly = (v) => new Date(v).toLocaleTimeString('ko-KR', { hour12: false })
 
 // 경보 행을 펼치면 보이는 위협 상세 (로그 분석 화면과 같은 /analysis/threats/<id> 사용)
 function AlertDetail({ a }) {
@@ -176,6 +178,7 @@ export default function AlertsPage() {
                       <div className="muted small">{detectedAt(a) && <>탐지: {detectedAt(a)} · </>}규칙: <a href="#rules">{a.rule_name ?? '-'}</a>
                         {a.threat_id != null && <> · 위협: <a href={`#analysis?threat=${a.threat_id}`}>{a.threat_no}</a>
                           {' '}<button type="button" className="btn sm" aria-expanded={open === a.alert_id} onClick={() => setOpen(open === a.alert_id ? null : a.alert_id)}>{open === a.alert_id ? '상세 접기' : '상세 보기'}</button></>}</div>
+                      {a.event_count > 1 && <div className="muted small">반복 {a.event_count}회{a.last_event_time && <> · 마지막 {timeOnly(a.last_event_time)}</>}</div>}
                     </td>
                     <td><span className={`b ${st.cls}`}>{st.label}</span></td>
                     <td>{a.is_false_positive && <span className="b info">오탐</span>}</td>

@@ -43,22 +43,55 @@ def create(conn, rule, group_key, matched, alert_title, evidence, event_count=No
          rule["log_type_code"] or last["log_type_code"], event_count or len(ordered), severity, severity, jsonb(evidence)))
 
     # 최근 이벤트 위주로 연결
-    to_link = ordered[-MAX_LINKS:]
+    _link(conn, threat_id, ordered[-MAX_LINKS:], severity)
+
+    alerts.create_from_threat(conn, threat_id, severity, alert_title)
+    summary.fill_safe(conn, threat_id)   # 영역 4: 3줄 요약 (No 95–96), 탐지 때 한 번. 실패해도 탐지는 계속
+    return threat_id
+
+
+def _link(conn, threat_id, to_link, severity):
+    """threat_event_link 로 관련 로그 연결 + 정규화 이벤트에 검색용 위험 등급 반영 (원천은 threat_event.severity)."""
     with conn.cursor() as cur:
         cur.executemany(
-            "INSERT INTO threat_event_link (threat_id, event_id, event_time, raw_log_id) VALUES (%s, %s, %s, %s)",
+            "INSERT INTO threat_event_link (threat_id, event_id, event_time, raw_log_id) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (threat_id, event_id) DO NOTHING",
             [(threat_id, e["event_id"], e["event_time"], e["raw_log_id"]) for e in to_link])
-
-    # 정규화 이벤트에 검색용 위험 등급 반영 (원천은 threat_event.severity)
     for e in to_link:
         merged = max_severity(e["severity"], severity)
         if merged != e["severity"]:
             events.update_severity(conn, e["event_id"], e["event_time"], merged)
             e["severity"] = merged
 
-    alerts.create_from_threat(conn, threat_id, severity, alert_title)
-    summary.fill_safe(conn, threat_id)   # 영역 4: 3줄 요약 (No 95–96), 탐지 때 한 번. 실패해도 탐지는 계속
-    return threat_id
+
+def attach(conn, threat_id, matched, severity, newer_only=False):
+    """중복 억제 시간 안에 다시 일치한 이벤트를 기존 위협에 붙인다 (새 위협 · 경보는 만들지 않고 경보 상태도 그대로).
+
+    이미 연결된 이벤트는 빼고, newer_only(반복 행위 탐지: 창 이벤트가 앞 회차와 겹침)면 기존 마지막 시각 이후 것만 센다.
+    event_count 는 붙인 수만큼 늘리고, 연결은 위협당 MAX_LINKS 건까지. 저장된 3줄 요약(건수 · 기간 포함)은 비워서
+    상세를 열 때 다시 만든다 (summary.fill_safe). 붙인 이벤트 수를 돌려준다.
+    """
+    t = conn.execute("SELECT last_event_time FROM threat_event WHERE threat_id = %s", (threat_id,)).fetchone()
+    linked = {r["event_id"] for r in conn.execute(
+        "SELECT event_id FROM threat_event_link WHERE threat_id = %s AND event_id = ANY(%s)",
+        (threat_id, [e["event_id"] for e in matched])).fetchall()}
+    new = sorted((e for e in matched if e["event_id"] not in linked
+                  and not (newer_only and e["event_time"] <= t["last_event_time"])), key=lambda e: e["event_time"])
+    if not new:
+        return 0
+    room = MAX_LINKS - events.count_links(conn, threat_id)
+    if room > 0:
+        _link(conn, threat_id, new[-room:], severity)
+    conn.execute(
+        """
+        UPDATE threat_event SET event_count = event_count + %s,
+               first_event_time = LEAST(first_event_time, %s), last_event_time = GREATEST(last_event_time, %s),
+               flow_summary = NULL, summary_generated_at = NULL
+         WHERE threat_id = %s
+        """, (len(new), new[0]["event_time"], new[-1]["event_time"], threat_id))
+    # 반복이 붙은 시각을 남긴다 (상태 · 오탐 여부는 그대로)
+    conn.execute("UPDATE alert SET updated_at = now() WHERE threat_id = %s", (threat_id,))
+    return len(new)
 
 
 def already_linked(conn, rule_id, event_id):
@@ -79,6 +112,21 @@ def detected_since(conn, rule_id, group_key, since):
                           -- 보안점검 H2: 원문 시각이 미래(위조)여도 탐지 시각 이후 이벤트까지 덮은 것으로 치지 않음
                           AND LEAST(last_event_time, detected_at) >= %s) AS b
         """, (rule_id, truncate(group_key, 200), since)).fetchone()["b"]
+
+
+def suppressing(conn, rule_id, group_key, since):
+    """detected_since 와 같은 조건에 맞는 가장 최근 위협 ID (없으면 None). 중복 억제 시 새 이벤트를 붙일 대상.
+    그 위협의 경보가 이미 처리 완료(RESOLVED)면 None → 억제 시간 안이어도 새 위협 · 경보를 만든다 (다시 알림).
+    경보가 없는 위협(경보 정책 미충족)은 그대로 붙인다."""
+    row = conn.execute(
+        """
+        SELECT t.threat_id, a.status FROM threat_event t
+          LEFT JOIN alert a ON a.threat_id = t.threat_id
+         WHERE t.rule_id = %s AND t.group_key IS NOT DISTINCT FROM %s::varchar
+           AND LEAST(t.last_event_time, t.detected_at) >= %s
+         ORDER BY t.detected_at DESC, t.threat_id DESC LIMIT 1
+        """, (rule_id, truncate(group_key, 200), since)).fetchone()
+    return None if row is None or row["status"] == "RESOLVED" else row["threat_id"]
 
 
 # ───────────── 조회 ─────────────

@@ -292,7 +292,7 @@ class DetectionEngine:
         return len(batch), created, batch[-1]["event_id"]
 
     def _detect_condition(self, conn, rule, hits):
-        """조건 기반 탐지: 일치한 이벤트마다 위협 1건 (중복 억제 시간 안의 같은 그룹 키는 제외)."""
+        """조건 기반 탐지: 일치한 이벤트마다 위협 1건 (중복 억제 시간 안의 같은 그룹 키는 기존 위협에 붙임)."""
         r = rule.rule
         last_in_batch = {}
         created = 0
@@ -301,13 +301,15 @@ class DetectionEngine:
             if threats.already_linked(conn, r["rule_id"], e["event_id"]):
                 continue
             key = rule.group_key(v)
-            if self._suppressed(conn, r, key, e["event_time"], last_in_batch):
+            prev = self._suppressed(conn, r, key, e["event_time"], last_in_batch)
+            if prev is not None:  # 억제 시간 안: 버리지 않고 기존 위협에 붙인다 (경보는 만들지 않음)
+                threats.attach(conn, prev, [e], r["severity"])
                 continue
             if self._over_cap(r):
                 break
             evidence = {"observed": _observed(rule, v)} | _evidence_base(rule)
-            threats.create(conn, r, key, [e], _title(r, key, None, e, rule.conditions), evidence)  # 영역5 보강: 제목 계정 가림
-            last_in_batch[key] = min(e["event_time"], now_utc())  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
+            tid = threats.create(conn, r, key, [e], _title(r, key, None, e, rule.conditions), evidence)  # 영역5 보강: 제목 계정 가림
+            last_in_batch[key] = (min(e["event_time"], now_utc()), tid)  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
             created += 1
         return created
 
@@ -350,7 +352,9 @@ class DetectionEngine:
                 more = " 이상" if len(rows) >= self._scan_max else ""
             if count <= r["threshold_count"] or self._too_slow(r):  # 임계값 판정: 초과(>) — 기능정의서 No 134 · WBS 5.2.2.1
                 continue
-            if self._suppressed(conn, r, key, latest, last_in_batch):
+            prev = self._suppressed(conn, r, key, latest, last_in_batch)
+            if prev is not None:  # 억제 시간 안: 창 이벤트 중 앞 위협 이후 것만 붙인다
+                threats.attach(conn, prev, in_window, r["severity"], newer_only=True)
                 continue
             if self._over_cap(r):
                 break
@@ -358,9 +362,9 @@ class DetectionEngine:
             in_window = in_window[:threats.MAX_LINKS][::-1]  # 오래된 순
             observed = f"{count}회{more} / {rules.window_text(r['time_window_sec'])}"
             evidence = {"observed": observed} | _evidence_base(rule)
-            threats.create(conn, r, key, in_window, _title(r, key, observed, in_window[-1], rule.conditions),  # 영역5 보강: 제목 계정 가림
-                           evidence, event_count=count, first_event_time=first)
-            last_in_batch[key] = min(latest, now_utc())  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
+            tid = threats.create(conn, r, key, in_window, _title(r, key, observed, in_window[-1], rule.conditions),  # 영역5 보강: 제목 계정 가림
+                                 evidence, event_count=count, first_event_time=first)
+            last_in_batch[key] = (min(latest, now_utc()), tid)  # 보안점검 H2: 미래 시각으로 배치 내 억제를 늘리지 않음
             created += 1
         return created
 
@@ -390,15 +394,16 @@ class DetectionEngine:
 
     @staticmethod
     def _suppressed(conn, r, key, at, last_in_batch):
-        """suppress_sec(명세서 기본 0) 안에 같은 규칙 · 같은 그룹 키로 탐지된 건이 있으면 새로 만들지 않음."""
+        """suppress_sec(명세서 기본 0) 안에 같은 규칙 · 같은 그룹 키로 탐지된 위협이 있으면 그 위협 ID (새로 만들지 않고
+        이벤트를 붙일 대상), 없으면 None. last_in_batch: 그룹 키 → (이번 실행에서 만든 위협의 기준 시각, 위협 ID)."""
         sec = r["suppress_sec"]
         if sec <= 0:
-            return False
+            return None
         since = at - timedelta(seconds=sec)
         prev = last_in_batch.get(key)
-        if prev is not None and prev >= since:
-            return True
-        return threats.detected_since(conn, r["rule_id"], key, since)
+        if prev is not None and prev[0] >= since:
+            return prev[1]
+        return threats.suppressing(conn, r["rule_id"], key, since)
 
     def _active_rules(self, conn, max_chars, regex_max):  # 영역5 보강 H1: max_chars 전달
         compiled = []

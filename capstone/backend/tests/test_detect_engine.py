@@ -59,7 +59,9 @@ def test_suppression(env, db, cfg, tgt, suppress, expected):
     for i in (10, 11):                                    # 다음 회차, 억제 시간 안
         ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
     run(cfg)
-    assert len(threats_of(db, rid)) == expected
+    ts = threats_of(db, rid)
+    assert len(ts) == expected and all(alert_of(db, t['threat_id']) for t in ts)
+    assert ts[0]['event_count'] == (4 if suppress else 2)  # 억제 시간 안이면 기존 위협에 붙고, 0 이면 예전처럼 따로
 
 
 def test_cursor_advances_and_persists(env, db, cfg, tgt):
@@ -316,3 +318,81 @@ def test_message_regex_threshold(env, db, cfg, tgt):
     assert run(cfg)['created'] == 1
     (t,) = threats_of(db, rid)
     assert t['event_count'] == 3
+
+
+# ───────── 중복 억제: 버리지 않고 기존 위협에 붙임 ─────────
+
+def alerts_of_rule(db, rid):
+    return db.execute('SELECT a.* FROM alert a JOIN threat_event t ON t.threat_id = a.threat_id WHERE t.rule_id = %s',
+                      (rid,)).fetchall()
+
+
+def test_suppressed_threshold_events_attach(env, db, cfg, tgt):
+    rid, ip = mk_rule(db, count=1, suppress=120), uniq_ip()
+    base = datetime.now(UTC) - timedelta(seconds=40)
+    for i in (0, 1):
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    (t,) = threats_of(db, rid)
+    status = alert_of(db, t['threat_id'])['status']
+    for i in (10, 11):                                    # 다음 회차, 억제 시간 안 -> 새 위협 · 경보 없이 붙임
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 0
+    (t2,) = threats_of(db, rid)
+    assert t2['threat_id'] == t['threat_id'] and t2['event_count'] == 4
+    assert t2['first_event_time'] == base and t2['last_event_time'] == base + timedelta(seconds=11)
+    assert t2['flow_summary'] is None                     # 건수가 바뀌어 상세를 열 때 다시 만든다
+    assert threats.events.count_links(db, t['threat_id']) == 4
+    (a,) = alerts_of_rule(db, rid)
+    assert a['status'] == status and a['updated_at'] >= a['created_at']
+    from services import alerts                           # 경보 목록에 '반복 N회' 로 보이는 값
+    shown = alerts.get(db, a['alert_id'])
+    assert shown['event_count'] == 4 and shown['last_event_time'] is not None
+    run(cfg)                                              # 새 이벤트 없음 -> 그대로
+    assert threats_of(db, rid)[0]['event_count'] == 4
+
+
+def test_suppressed_condition_events_attach_in_batch_and_later(env, db, cfg, tgt):
+    rid = mk_rule(db, method='CONDITION', suppress=120,
+                  conditions=[{'field': 'extra.tag', 'op': 'contains', 'value': 'ATT'}])
+    ip, base = uniq_ip(), datetime.now(UTC) - timedelta(seconds=40)
+    for i in (0, 1, 2):                                   # 같은 실행: 첫 건이 위협, 나머지는 거기에 붙음
+        ev(db, tgt, source_ip=ip, extra={'tag': 'ATT'}, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    (t,) = threats_of(db, rid)
+    assert t['event_count'] == 3 and t['last_event_time'] == base + timedelta(seconds=2)
+    ev(db, tgt, source_ip=ip, extra={'tag': 'ATT'}, event_time=base + timedelta(seconds=5))
+    assert run(cfg)['created'] == 0
+    (t2,) = threats_of(db, rid)
+    assert t2['event_count'] == 4 and t2['last_event_time'] == base + timedelta(seconds=5)
+    assert threats.events.count_links(db, t['threat_id']) == 4 and len(alerts_of_rule(db, rid)) == 1
+
+
+def test_after_suppress_window_new_threat_and_alert(env, db, cfg, tgt):
+    rid, ip = mk_rule(db, count=1, suppress=30), uniq_ip()
+    base = datetime.now(UTC) - timedelta(seconds=200)
+    for i in (0, 1):
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    for i in (100, 101):                                  # 억제 시간(30초) 지난 뒤
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    first, second = threats_of(db, rid)
+    assert first['event_count'] == 2 and second['last_event_time'] == base + timedelta(seconds=101)
+    assert len(alerts_of_rule(db, rid)) == 2
+
+
+def test_resolved_alert_within_window_makes_new_threat(env, db, cfg, tgt):
+    rid, ip = mk_rule(db, count=1, suppress=120), uniq_ip()
+    base = datetime.now(UTC) - timedelta(seconds=40)
+    for i in (0, 1):
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    (t,) = threats_of(db, rid)
+    db.execute("UPDATE alert SET status = 'RESOLVED', resolved_at = now() WHERE threat_id = %s", (t['threat_id'],))
+    for i in (10, 11):                                    # 억제 시간 안이지만 앞 경보가 처리 완료 -> 새 위협 · 경보
+        ev(db, tgt, source_ip=ip, event_time=base + timedelta(seconds=i))
+    assert run(cfg)['created'] == 1
+    first, second = threats_of(db, rid)
+    assert first['event_count'] == 2 and alert_of(db, first['threat_id'])['status'] == 'RESOLVED'
+    assert alert_of(db, second['threat_id'])['status'] == 'NEW' and len(alerts_of_rule(db, rid)) == 2

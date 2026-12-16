@@ -110,7 +110,7 @@ def _where(cond):
 
 
 _SELECT = """
-    SELECT a.*, t.threat_no, host(t.source_ip) AS source_ip, st.name AS source_target_name,
+    SELECT a.*, t.threat_no, t.event_count, t.last_event_time, host(t.source_ip) AS source_ip, st.name AS source_target_name,
            r.rule_id, r.name AS rule_name,
            ct.name AS target_name, host(ct.ip_address) AS target_ip, lh.host_name
       FROM alert a
@@ -260,6 +260,9 @@ def _to_response(r):
         "title": r["title"],
         "threat_id": r["threat_id"],
         "threat_no": r["threat_no"],
+        # 중복 억제 시간 안에 반복된 이벤트가 붙으면 늘어난다 (경보 목록에 '반복 N회' 표시)
+        "event_count": r["event_count"],
+        "last_event_time": iso(r["last_event_time"]),
         "rule_id": r["rule_id"],
         "rule_name": r["rule_name"],
         "source_ip": r["source_ip"],
