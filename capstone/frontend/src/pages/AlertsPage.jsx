@@ -21,11 +21,8 @@ const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
 const kvGrid = { display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12px', fontSize: 13 }
 // 출발지 IP 가 등록된 수집 대상이면 서버 이름을 붙인다
 const withTarget = (a) => (a.source_target_name ? `${a.title} (${a.source_target_name})` : a.title)
-// 탐지 위치(발생 서버): 근거 로그의 호스트명, 수집 대상 이름이 다르면 괄호로 붙인다
-const detectedAt = (a) => {
-  const name = a.host_name ?? a.target_name
-  return name && a.target_name && a.target_name !== name ? `${name} (${a.target_name})` : name
-}
+// 탐지 위치(발생 서버): 로그를 보낸 수집 대상 이름(예: waf01 (웹 방화벽)). 등록 대상이 없으면 근거 로그의 호스트명
+const detectedAt = (a) => a.target_name ?? a.host_name
 
 // 경보 행을 펼치면 보이는 위협 상세 (로그 분석 화면과 같은 /analysis/threats/<id> 사용)
 function AlertDetail({ a }) {
