@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import LoginPage from './pages/LoginPage.jsx'
 import DashboardPage from './pages/DashboardPage.jsx'
 import CollectPage from './pages/CollectPage.jsx'
@@ -37,6 +37,9 @@ const MENU = [
 // #analysis?threat=5 처럼 쿼리가 붙어도 화면 키는 ? 앞까지
 const currentPage = () => location.hash.slice(1).split('?')[0] || 'dashboard'
 const ROLES = { ADMIN: '관리자', ANALYST: '분석가', VIEWER: '조회자' }
+const SEV = { CRITICAL: ['Critical', 'crit'], HIGH: ['High', 'high'], MEDIUM: ['Medium', 'med'], LOW: ['Low', 'low'], INFO: ['Info', 'info'] }
+const TOAST_MS = 15000   // 새 경보 팝업이 떠 있는 시간
+const TOAST_MAX = 3      // 한 번에 보이는 팝업 수 (나머지는 "외 N건")
 
 function mmss(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000))
@@ -52,6 +55,8 @@ export default function App() {
   const [page, setPage] = useState(currentPage)
   const [server, setServer] = useState('확인 중')
   const [newAlerts, setNewAlerts] = useState(0)
+  const [toasts, setToasts] = useState([])     // 새 경보 팝업 { alert_id, ... }
+  const lastAlertId = useRef(null)              // 마지막으로 본 경보 번호. null 이면 첫 조회(기준만 잡고 팝업 없음)
   const [me, setMe] = useState(null)
   const [now, setNow] = useState(Date.now)
   const [logoutError, setLogoutError] = useState('')
@@ -94,16 +99,33 @@ export default function App() {
     return () => clearInterval(timer)
   }, [page, inApp, policy])
 
-  // 미확인 경보 건수 (메뉴 이동 · ui_alert_poll_sec 마다 갱신)
+  // 미확인 경보 건수 + 새 경보 팝업 (메뉴 이동 · ui_alert_poll_sec 마다 갱신)
   useEffect(() => {
-    if (!inApp) return
-    const load = () => api('/alerts/summary', { background: true })
-      .then((s) => setNewAlerts(s.new_count)).catch(() => {})
+    if (!inApp) { lastAlertId.current = null; setToasts([]); return }
+    const load = () => {
+      api('/alerts/summary', { background: true }).then((s) => setNewAlerts(s.new_count)).catch(() => {})
+      api('/alerts?status=NEW&size=20', { background: true }).then((r) => {
+        const top = r.content.reduce((m, a) => Math.max(m, a.alert_id), 0)
+        const prev = lastAlertId.current
+        lastAlertId.current = Math.max(prev ?? 0, top)
+        if (prev === null) return   // 로그인 직후 · 새로고침: 이미 있던 경보는 팝업으로 띄우지 않음
+        const fresh = r.content.filter((a) => a.alert_id > prev)
+        if (fresh.length) setToasts((t) => [...fresh, ...t].slice(0, 20))
+      }).catch(() => {})
+    }
     load()
     if (!policy) return
     const timer = setInterval(load, policy.ui_alert_poll_sec * 1000)
     return () => clearInterval(timer)
   }, [page, inApp, policy])
+
+  // 팝업은 TOAST_MS 뒤 자동으로 닫힘
+  useEffect(() => {
+    if (!toasts.length) return
+    const timer = setTimeout(() => setToasts((t) => t.slice(0, -1)), TOAST_MS)
+    return () => clearTimeout(timer)
+  }, [toasts])
+  const closeToast = (id) => setToasts((t) => t.filter((a) => a.alert_id !== id))
 
   // 세션 만료 카운트다운 (1초)
   useEffect(() => {
@@ -173,6 +195,24 @@ export default function App() {
       <main className="main">
         <Page me={me} policy={policy} prefs={prefs} setPrefs={setPrefs} />
       </main>
+      <div className="toasts" role="status" aria-live="polite">
+        {toasts.slice(0, TOAST_MAX).map((a) => (
+          <div key={a.alert_id} className="toast">
+            <div className="toast-head">
+              <span className={'b ' + (SEV[a.severity]?.[1] ?? 'info')}>{SEV[a.severity]?.[0] ?? a.severity}</span>
+              <strong>새 경보</strong>
+              <span className="muted small">{a.alert_no}</span>
+              <button type="button" className="toast-x" aria-label="팝업 닫기" onClick={() => closeToast(a.alert_id)}>✕</button>
+            </div>
+            <div className="toast-title">{a.title}</div>
+            <div className="small">
+              <a href="#alerts" onClick={() => closeToast(a.alert_id)}>경보 관리</a>
+              {a.threat_id != null && <> · <a href={`#analysis?threat=${a.threat_id}`} onClick={() => closeToast(a.alert_id)}>위협 상세</a></>}
+            </div>
+          </div>
+        ))}
+        {toasts.length > TOAST_MAX && <div className="toast muted small">외 {toasts.length - TOAST_MAX}건 · <a href="#alerts" onClick={() => setToasts([])}>경보 관리에서 보기</a></div>}
+      </div>
     </div>
   )
 }

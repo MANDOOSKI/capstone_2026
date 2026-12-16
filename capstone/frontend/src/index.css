@@ -85,3 +85,13 @@ tr.fp td{opacity:.55}
 .kv-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
 .meter{height:10px;background:var(--line);border-radius:5px;overflow:hidden}
 .meter > div{height:100%}
+
+/* 새 경보 팝업 (App.jsx) */
+.toasts{position:fixed;right:20px;bottom:20px;z-index:1000;display:flex;flex-direction:column;gap:10px;width:340px;max-width:calc(100vw - 40px)}
+.toast{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:6px;animation:toast-in .25s ease-out}
+.toast-head{display:flex;align-items:center;gap:8px}
+.toast-title{font-weight:600;word-break:break-all}
+.toast-x{margin-left:auto;background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 4px}
+.toast-x:hover{color:var(--text)}
+@keyframes toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.toast{animation:none}}

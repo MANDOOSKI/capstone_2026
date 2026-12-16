@@ -13,7 +13,7 @@ SIREN은 **서버 한 대에 설치해서 로그 수집부터 탐지, 경보, �
 | **8** | **238** | **4** | **952** |
 | 인증 · 수집 · 파싱 · 분석 · 탐지 · 대시보드 · 보고서 · 설정 | No 1~238 모두 구현 | 웹 · 수집기 · 파서 · 탐지기 | 실제 PostgreSQL에서 pytest 통과 |
 
-릴리즈: [v1.1](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.1) (Suricata 연동) → [v1.2](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.2) (OPNsense · 웹에서 파싱 규칙 편집) → [v1.3](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.3) (원문 조건 규칙 · 목록 개선)
+릴리즈: [v1.1](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.1) (Suricata 연동) → [v1.2](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.2) (OPNsense · 웹에서 파싱 규칙 편집) → [v1.3](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.3) (원문 조건 규칙 · 목록 개선) → [v1.4](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.4) (새 경보 팝업)
 
 ## 목차
 
@@ -93,6 +93,8 @@ SIREN에 등록하지 않은 출발지의 로그는 저장하지 않고 버립�
 
 ## 화면
 
+새 경보가 생기면 화면 오른쪽 아래에 팝업(등급 · 경보 번호 · 제목, 위협 상세 링크)이 뜹니다.
+
 메뉴는 대시보드, 로그 수집 관리, 로그 조회·파싱, 분석·위험 등급, 위협 탐지 규칙, 경보 관리, 보고서(PDF·CSV), 시스템 설정의 8개입니다.
 역할은 관리자(ADMIN) · 분석가(ANALYST) · 조회자(VIEWER) 3단계입니다. 화면에서 권한 없는 버튼을 숨기고 서버에서 한 번 더 검사합니다.
 
@@ -131,14 +133,14 @@ SIREN에 등록하지 않은 출발지의 로그는 저장하지 않고 버립�
 
 ```bash
 # 1) 해시 확인 후 번들 풀기
-sha256sum -c siren-1.3-rocky9.tar.gz.sha256
-sudo tar -xzf siren-1.3-rocky9.tar.gz -C /root
+sha256sum -c siren-1.4-rocky9.tar.gz.sha256
+sudo tar -xzf siren-1.4-rocky9.tar.gz -C /root
 
 # 2) 설치 (대화형, [1/9]~[9/9] 단계 표시)
-sudo /root/siren-1.3-rocky9/install.sh
+sudo /root/siren-1.4-rocky9/install.sh
 
 # 업그레이드
-sudo /root/siren-1.3-rocky9/install.sh --upgrade
+sudo /root/siren-1.4-rocky9/install.sh --upgrade
 ```
 
 설치기는 아래 항목을 만듭니다.
