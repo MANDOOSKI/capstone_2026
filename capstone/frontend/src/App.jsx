@@ -206,6 +206,7 @@ export default function App() {
             </div>
             <div className="toast-title">{a.title}{a.source_target_name && ` (${a.source_target_name})`}</div>
             <div className="small">
+              {(a.host_name ?? a.target_name) && <>탐지: {a.host_name ?? a.target_name} · </>}
               <a href="#alerts" onClick={() => closeToast(a.alert_id)}>경보 관리</a>
               {a.threat_id != null && <> · <a href={`#analysis?threat=${a.threat_id}`} onClick={() => closeToast(a.alert_id)}>위협 상세</a></>}
             </div>

@@ -111,7 +111,8 @@ def _where(cond):
 
 _SELECT = """
     SELECT a.*, t.threat_no, host(t.source_ip) AS source_ip, st.name AS source_target_name,
-           r.rule_id, r.name AS rule_name
+           r.rule_id, r.name AS rule_name,
+           ct.name AS target_name, host(ct.ip_address) AS target_ip, lh.host_name
       FROM alert a
       LEFT JOIN threat_event t ON t.threat_id = a.threat_id
       LEFT JOIN detection_rule r ON r.rule_id = t.rule_id
@@ -120,6 +121,13 @@ _SELECT = """
             SELECT ct.name FROM collect_target ct
              WHERE ct.ip_address = t.source_ip AND ct.deleted_at IS NULL
              ORDER BY ct.is_active DESC, ct.target_id LIMIT 1) st ON TRUE
+      -- 탐지 위치(발생 서버): 로그를 보낸 수집 대상 + 최근 근거 이벤트의 호스트명 (analysis._LIST_FROM 과 같은 방식)
+      LEFT JOIN collect_target ct ON ct.target_id = t.target_id
+      LEFT JOIN LATERAL (
+            SELECT ne.host_name FROM threat_event_link l
+              JOIN normalized_event ne ON ne.event_id = l.event_id AND ne.event_time = l.event_time
+             WHERE l.threat_id = t.threat_id
+             ORDER BY l.event_time DESC LIMIT 1) lh ON TRUE
 """
 
 
@@ -256,6 +264,9 @@ def _to_response(r):
         "rule_name": r["rule_name"],
         "source_ip": r["source_ip"],
         "source_target_name": r["source_target_name"],
+        "host_name": r["host_name"],
+        "target_name": r["target_name"],
+        "target_ip": r["target_ip"],
         "status": r["status"],
         "is_false_positive": r["is_false_positive"],
         "acked_at": iso(r["acked_at"]),

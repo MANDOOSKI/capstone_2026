@@ -21,6 +21,11 @@ const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
 const kvGrid = { display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12px', fontSize: 13 }
 // 출발지 IP 가 등록된 수집 대상이면 서버 이름을 붙인다
 const withTarget = (a) => (a.source_target_name ? `${a.title} (${a.source_target_name})` : a.title)
+// 탐지 위치(발생 서버): 근거 로그의 호스트명, 수집 대상 이름이 다르면 괄호로 붙인다
+const detectedAt = (a) => {
+  const name = a.host_name ?? a.target_name
+  return name && a.target_name && a.target_name !== name ? `${name} (${a.target_name})` : name
+}
 
 // 경보 행을 펼치면 보이는 위협 상세 (로그 분석 화면과 같은 /analysis/threats/<id> 사용)
 function AlertDetail({ a }) {
@@ -39,6 +44,7 @@ function AlertDetail({ a }) {
         <span className="muted">탐지 규칙</span><span>{t.rule_name ?? '-'}</span>
         <span className="muted">조건</span><span>{ev?.cond ?? (ev?.cond_masked ? '(가림)' : '-')}</span>
         <span className="muted">관측값</span><span className="mono">{ev?.observed ?? (ev?.observed_masked ? '(가림)' : '-')}</span>
+        <span className="muted">발생 서버</span><span className="mono">{t.host_name ?? '-'}{t.target_name && <span className="muted"> · 수집 대상 {t.target_name} ({t.target_ip})</span>}</span>
         <span className="muted">출발지 IP</span><span className="mono">{t.source_ip ?? '-'}{a.source_target_name && ` (${a.source_target_name})`}</span>
         <span className="muted">사용자 계정</span><span className="mono">{t.user_masked ? '(가림)' : t.user_account ?? '-'}</span>
         <span className="muted">탐지 시각</span><span className="mono">{formatTime(t.detected_at)}</span>
@@ -170,7 +176,7 @@ export default function AlertsPage() {
                     <td><span className={`b ${sev(a.severity).cls}`}>{sev(a.severity).label}</span></td>
                     <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
                       <div>{withTarget(a)}</div>
-                      <div className="muted small">규칙: <a href="#rules">{a.rule_name ?? '-'}</a>
+                      <div className="muted small">{detectedAt(a) && <>탐지: {detectedAt(a)} · </>}규칙: <a href="#rules">{a.rule_name ?? '-'}</a>
                         {a.threat_id != null && <> · 위협: <a href={`#analysis?threat=${a.threat_id}`}>{a.threat_no}</a>
                           {' '}<button type="button" className="btn sm" aria-expanded={open === a.alert_id} onClick={() => setOpen(open === a.alert_id ? null : a.alert_id)}>{open === a.alert_id ? '상세 접기' : '상세 보기'}</button></>}</div>
                     </td>
