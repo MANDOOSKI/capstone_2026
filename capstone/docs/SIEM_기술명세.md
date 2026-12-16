@@ -275,7 +275,7 @@ ID/PW 로그인, 로그인 실패 잠금, 서버 측 세션(쿠키), 로그아�
   "password_min_length": 10,
   "password_max_length": 128,
   "ui_session_refresh_sec": 60,
-  "ui_alert_poll_sec": 30,
+  "ui_alert_poll_sec": 5,
   "ui_notice_redirect_ms": 1500
 }
 ```
@@ -3608,7 +3608,7 @@ filterlog[4321]: 97,,,fae5…,vtnet0,match,block,in,6,0x00,0x00000,64,tcp,6,40,2
 | 인증 | `auth.password_min_length` | 10 | 비밀번호 최소 길이 | 캐시 후 | O (8 ~ 64) |
 | 인증 | `auth.password_max_length` | 128 | 비밀번호 최대 길이, 해시 입력 절단 길이 | 캐시 후 | O (64 ~ 1,024) |
 | UI | `ui.session_refresh_sec` | 60 | 화면의 `/auth/me` 호출 주기(초) | 화면 새로고침 후 | O (10 ~ 3,600) |
-| UI | `ui.alert_poll_sec` | 30 | 경보 건수·수집기 상태 갱신 주기(초) | 화면 새로고침 후 | O (5 ~ 3,600) |
+| UI | `ui.alert_poll_sec` | 5 | 경보 건수·수집기 상태 갱신 주기(초) | 화면 새로고침 후 | O (5 ~ 3,600) |
 | UI | `ui.notice_redirect_ms` | 1500 | 안내 후 이동 지연(밀리초) | 화면 새로고침 후 | O (0 ~ 10,000) |
 | UI | `ui.raw_search_max_days` | 7 | 원본·이벤트·결과 조회 최대 기간(일) | 캐시 후 | O (1 ~ 90) |
 | 수집 | `collect.syslog_default_port` | 514 | Syslog 대상 포트 기본값(안내용) | 캐시 후 | O (1 ~ 65,535) |

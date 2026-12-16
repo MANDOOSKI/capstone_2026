@@ -22,7 +22,7 @@ INSERT INTO system_setting (setting_key, setting_value, description) VALUES
     ('auth.password_min_length',    '10',      '비밀번호 최소 길이(영문·숫자·특수문자 조합)'),
     ('auth.password_max_length',    '128',     '비밀번호 최대 길이(긴 입력으로 해시 연산을 부풀리는 공격 방지)'),
     ('ui.session_refresh_sec',      '60',      '화면이 세션 만료 시각(/api/auth/me)을 다시 확인하는 주기(초)'),
-    ('ui.alert_poll_sec',           '30',      '화면의 미확인 경보 건수 갱신 주기(초)'),
+    ('ui.alert_poll_sec',           '5',       '화면의 미확인 경보 건수 갱신 주기(초)'),
     ('ui.notice_redirect_ms',       '1500',    '안내 문구를 보여 준 뒤 화면을 이동하기까지의 지연(밀리초)'),
     ('collect.syslog_default_port', '514',     'Syslog 수집 대상의 기본 포트'),
     ('detect.default_window_sec',   '300',     '기본 탐지 시간 창'),
