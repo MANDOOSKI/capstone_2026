@@ -170,6 +170,83 @@ sudo ./siren-<버전>-<os>/install.sh --upgrade
 
 답변 파일 설치, 원격 DB, Suricata와 방화벽 연동, 제거 방법은 [설치 설명서](capstone/deploy/README.md)에 있습니다.
 
+### 다른 솔루션 연동: 파싱 규칙을 DB에 넣기
+
+기본으로 들어 있는 규칙(sshd · sudo · UFW · iptables · nginx/Apache · Suricata · OPNsense 등)에 없는 장비나 프로그램의 로그는 파싱 규칙을 추가해야 이벤트로 바뀝니다. 웹 화면(로그 조회 · 파싱 › 파싱 규칙)에서 등록해도 되고, 여러 규칙을 한 번에 넣을 때는 아래처럼 SQL로 넣습니다.
+
+**1) 먼저 할 일**
+
+- 웹 화면 로그 수집 관리에서 그 장비의 IP를 수집 대상으로 등록합니다. 등록되지 않은 IP의 로그는 받지 않습니다.
+- 장비에서 SIREN IP의 514/TCP로 Syslog를 보내게 설정합니다.
+- 로그 조회 · 파싱 화면에서 원문 몇 줄을 확인합니다. Syslog 헤더 뒤의 프로그램 이름과 본문 모양을 보고 규칙을 만듭니다.
+
+**2) 규칙이 로그를 읽는 순서**
+
+| 컬럼 | 뜻 |
+|---|---|
+| `program_pattern` | Syslog 헤더의 프로그램 이름 정규식(전체 일치). 헤더가 없는 업로드 파일용 규칙이면 `NULL` |
+| `match_pattern` | 이 규칙을 적용할지 고르는 정규식. 본문 맨 앞부터 맞춥니다 |
+| `extract_pattern` | 값을 뽑는 정규식. `(?P<이름>...)` 그룹을 씁니다 |
+| `field_mapping` | 그룹 이름 → 표준 필드(`source_ip` · `dest_ip` · `dest_port` · `user_account` · `host_name`). 매핑하지 않은 그룹은 `extra.<이름>`에 들어가 탐지 규칙 조건에서 쓸 수 있습니다 |
+| `event_type_code` | 만들어질 이벤트 유형. `event_type` 표에 있어야 합니다 |
+| `log_type_code` | `AUTH` · `SYSTEM` · `NETWORK` · `WEB` 중 하나 |
+| `priority` | 1~31999, 작을수록 먼저 시도합니다. 처음 맞은 규칙 하나만 적용됩니다 |
+| `time_format` | 그룹 `time`이 있을 때 시각 형식(예: `%d/%b/%Y:%H:%M:%S %z`, 유닉스 초는 `EPOCH`). `NULL`이면 Syslog 헤더 시각 |
+
+정규식은 시작을 `^`로 고정하고 `{1,64}`처럼 길이 상한을 두어야 합니다. `(a+)+` 같은 중첩 반복은 웹 등록 시 거부되고, 실행 중에도 시간이 오래 걸리면 건너뜁니다.
+
+**3) 예시: 사내 프로그램 `myapp`의 로그인 실패 로그**
+
+받는 로그 모양:
+
+```
+<34>Dec 16 10:00:00 app01 myapp[123]: LOGIN FAIL user=alice ip=203.0.113.7
+```
+
+`myapp_rule.sql`:
+
+```sql
+-- 이벤트 유형 (없을 때만 추가)
+INSERT INTO event_type (event_type_code, name, log_type_code, attack_type, mitre_technique, default_severity)
+VALUES ('myapp_login_failed', 'MyApp 로그인 실패', 'AUTH', '반복 인증 시도', 'T1110', 'LOW')
+ON CONFLICT (event_type_code) DO NOTHING;
+
+-- 파싱 규칙 (같은 이름이 있으면 내용만 갱신)
+INSERT INTO parse_rule (name, category, log_type_code, priority, event_type_code, time_format,
+                        program_pattern, match_pattern, extract_pattern, field_mapping)
+VALUES ('MyApp 로그인 실패', 'APP_AUTH', 'AUTH', 150, 'myapp_login_failed', NULL,
+        $p$myapp$p$,
+        $p$^LOGIN FAIL $p$,
+        $p$^LOGIN FAIL user=(?P<user>[^\s]{1,64}) ip=(?P<src_ip>[0-9.]{7,15})$$p$,
+        '{"user": "user_account", "src_ip": "source_ip"}')
+ON CONFLICT (name) DO UPDATE
+   SET category = EXCLUDED.category, log_type_code = EXCLUDED.log_type_code, priority = EXCLUDED.priority,
+       event_type_code = EXCLUDED.event_type_code, time_format = EXCLUDED.time_format,
+       program_pattern = EXCLUDED.program_pattern, match_pattern = EXCLUDED.match_pattern,
+       extract_pattern = EXCLUDED.extract_pattern, field_mapping = EXCLUDED.field_mapping, updated_at = now();
+```
+
+`$p$ ... $p$`는 PostgreSQL의 달러 따옴표입니다. 정규식 안의 `\`와 `'`를 이스케이프하지 않고 그대로 쓸 수 있습니다. `category`는 대문자 · 숫자 · `_`로 된 분류 이름이며, `SIEM_AUDIT`은 SIREN 내부용이라 쓸 수 없습니다.
+
+**4) 적용과 확인**
+
+SIREN 서버에서 실행합니다. DB 이름은 `/etc/siren/siren.env`의 `DB_NAME`입니다(기본 `siren`).
+
+```bash
+sudo -u postgres psql -d <DB 이름> -v ON_ERROR_STOP=1 -f myapp_rule.sql
+```
+
+파서는 규칙을 30초마다 다시 읽습니다(`parse.rule_refresh_sec`). 재시작은 필요 없습니다. 새 로그가 들어온 뒤 아래 쿼리로 규칙이 맞았는지 봅니다.
+
+```sql
+SELECT r.name, p.status, count(*)
+  FROM parse_result p JOIN parse_rule r USING (parse_rule_id)
+ WHERE p.created_at > now() - interval '10 minutes'
+ GROUP BY 1, 2 ORDER BY 3 DESC;
+```
+
+이미 실패로 쌓인 로그는 로그 조회 · 파싱 화면의 파싱 실패 탭에서 다시 파싱할 수 있습니다. 이벤트가 들어오면 위협 탐지 규칙 화면에서 이벤트 유형 `myapp_login_failed`로 탐지 규칙(예: 출발지 IP 기준 5분에 10회 넘게 실패)을 만듭니다.
+
 ### 개발 환경에서 실행
 
 ```bash
