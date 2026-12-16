@@ -110,10 +110,16 @@ def _where(cond):
 
 
 _SELECT = """
-    SELECT a.*, t.threat_no, r.rule_id, r.name AS rule_name
+    SELECT a.*, t.threat_no, host(t.source_ip) AS source_ip, st.name AS source_target_name,
+           r.rule_id, r.name AS rule_name
       FROM alert a
       LEFT JOIN threat_event t ON t.threat_id = a.threat_id
       LEFT JOIN detection_rule r ON r.rule_id = t.rule_id
+      -- 출발지 IP 가 등록된 수집 대상이면 그 이름 (삭제된 대상 제외, IP 중복 시 1개)
+      LEFT JOIN LATERAL (
+            SELECT ct.name FROM collect_target ct
+             WHERE ct.ip_address = t.source_ip AND ct.deleted_at IS NULL
+             ORDER BY ct.is_active DESC, ct.target_id LIMIT 1) st ON TRUE
 """
 
 
@@ -248,6 +254,8 @@ def _to_response(r):
         "threat_no": r["threat_no"],
         "rule_id": r["rule_id"],
         "rule_name": r["rule_name"],
+        "source_ip": r["source_ip"],
+        "source_target_name": r["source_target_name"],
         "status": r["status"],
         "is_false_positive": r["is_false_positive"],
         "acked_at": iso(r["acked_at"]),

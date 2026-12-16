@@ -246,7 +246,7 @@ export default function RulesPage({ me }) {
                           </button>
                         ) : <span className={`b ${r.is_active ? 'ok' : 'info'}`}>{r.is_active ? '활성' : '비활성'}</span>}
                       </td>
-                      <td style={{ textAlign: 'right' }}>{isAdmin && <><button className="btn sm" onClick={() => startEdit(r)}>수정</button>{' '}<button className="btn sm danger" onClick={() => remove(r)}>삭제</button></>}</td>
+                      <td className="act" style={{ textAlign: 'right' }}>{isAdmin && <><button className="btn sm" onClick={() => startEdit(r)}>수정</button>{' '}<button className="btn sm danger" onClick={() => remove(r)}>삭제</button></>}</td>
                     </tr>
                   ))}
                   {!rules.length && <tr><td colSpan={6} className="muted">등록된 탐지 규칙이 없습니다.</td></tr>}

@@ -56,6 +56,8 @@ legend{font-size:13px;color:var(--text-2);margin-bottom:6px}
 .radio{display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:14px}
 .radio input{width:auto;min-height:0}
 .scroll{overflow-x:auto}
+/* 표가 넓어 가로 스크롤이 생겨도 수정 · 삭제 같은 작업 버튼 칸은 오른쪽에 고정 */
+.scroll td.act{position:sticky;right:0;background:var(--surface);white-space:nowrap}
 
 /* 페이지 공통 추가 (목업 helmet 기준) */
 .high{background:var(--orange-bg);color:var(--orange)}.med{background:var(--yellow-bg);color:var(--yellow)}.low{background:var(--blue-bg);color:var(--blue)}
@@ -88,7 +90,11 @@ tr.fp td{opacity:.55}
 
 /* 새 경보 팝업 (App.jsx) */
 .toasts{position:fixed;right:20px;bottom:20px;z-index:1000;display:flex;flex-direction:column;gap:10px;width:340px;max-width:calc(100vw - 40px)}
-.toast{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:6px;animation:toast-in .25s ease-out}
+/* 새 경보 팝업은 현재 테마의 반대 색 (다크 → 밝은 팝업, 라이트 → 어두운 팝업) */
+.toast{--surface:#FFFFFF;--border:#C5CDD8;--text:#1A1F27;--muted:#5F6B7A;--link:#1F5FC4;--link-hover:#174A99;--red-bg:#FDE2E1;--red:#B42318;--gray-bg:#E8ECF1;--gray:#4A5462;--orange-bg:#FFE9D5;--orange:#B54708;--yellow-bg:#FCF3C8;--yellow:#8A6A00;--blue-bg:#DCE8FA;--blue:#1F5FC4}
+:root[data-theme="light"] .toast{--surface:#161C24;--border:#2E3A4C;--text:#E6EAF0;--muted:#9AA4B2;--link:#7DB4FF;--link-hover:#A9CCFF;--red-bg:#3D1518;--red:#FF8A8A;--gray-bg:#232A33;--gray:#B8C1CC;--orange-bg:#3A2412;--orange:#FFB677;--yellow-bg:#36300F;--yellow:#F2D35B;--blue-bg:#13284A;--blue:#8EC0FF}
+@media (prefers-color-scheme: light){:root[data-theme="system"] .toast{--surface:#161C24;--border:#2E3A4C;--text:#E6EAF0;--muted:#9AA4B2;--link:#7DB4FF;--link-hover:#A9CCFF;--red-bg:#3D1518;--red:#FF8A8A;--gray-bg:#232A33;--gray:#B8C1CC;--orange-bg:#3A2412;--orange:#FFB677;--yellow-bg:#36300F;--yellow:#F2D35B;--blue-bg:#13284A;--blue:#8EC0FF}}
+.toast{color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:6px;animation:toast-in .25s ease-out}
 .toast-head{display:flex;align-items:center;gap:8px}
 .toast-title{font-weight:600;word-break:break-all}
 .toast-x{margin-left:auto;background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 4px}

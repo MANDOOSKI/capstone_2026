@@ -228,7 +228,7 @@ export default function CollectPage({ me, policy }) {
                         <td>{methodName(t.collect_method)}</td>
                         <td className="mono">{formatTime(t.last_collected_at)}</td>
                         <td><span className={`b ${s.cls}`}>{s.label}</span></td>
-                        <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <td className="act" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                           <button className="btn sm" disabled={uploading !== null || !t.is_active || !canUpload}
                                   aria-label={`${t.name} 로그 파일 업로드`} onClick={() => pickFile(t)}>
                             {uploading === t.target_id ? '업로드 중…' : '파일 업로드'}

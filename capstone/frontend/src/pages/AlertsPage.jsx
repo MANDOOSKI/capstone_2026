@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { api } from '../api.js'
 import { serverPaged, SizeSelect, PageNumbers } from './ListPager.jsx'
 
@@ -18,6 +18,39 @@ const STATES = {
 
 const sev = (code) => SEVERITIES.find((s) => s.code === code) ?? { label: code, cls: 'info' }
 const formatTime = (v) => (v ? new Date(v).toLocaleString('ko-KR') : '-')
+const kvGrid = { display: 'grid', gridTemplateColumns: '110px 1fr', gap: '6px 12px', fontSize: 13 }
+// 출발지 IP 가 등록된 수집 대상이면 서버 이름을 붙인다
+const withTarget = (a) => (a.source_target_name ? `${a.title} (${a.source_target_name})` : a.title)
+
+// 경보 행을 펼치면 보이는 위협 상세 (로그 분석 화면과 같은 /analysis/threats/<id> 사용)
+function AlertDetail({ a }) {
+  const [d, setD] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    api(`/analysis/threats/${a.threat_id}?logs=10`).then(setD).catch((e) => setError(e.message))
+  }, [a.threat_id])
+  if (error) return <p className="error" role="alert">{error}</p>
+  if (!d) return <p className="muted" style={{ margin: 0 }}>불러오는 중</p>
+  const t = d.threat, ev = d.evidence
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {d.summary?.length > 0 && <ol style={{ margin: 0, paddingLeft: 20, lineHeight: 1.55 }}>{d.summary.map((s, i) => <li key={i}>{s}</li>)}</ol>}
+      <div style={kvGrid}>
+        <span className="muted">탐지 규칙</span><span>{t.rule_name ?? '-'}</span>
+        <span className="muted">조건</span><span>{ev?.cond ?? (ev?.cond_masked ? '(가림)' : '-')}</span>
+        <span className="muted">관측값</span><span className="mono">{ev?.observed ?? (ev?.observed_masked ? '(가림)' : '-')}</span>
+        <span className="muted">출발지 IP</span><span className="mono">{t.source_ip ?? '-'}{a.source_target_name && ` (${a.source_target_name})`}</span>
+        <span className="muted">사용자 계정</span><span className="mono">{t.user_masked ? '(가림)' : t.user_account ?? '-'}</span>
+        <span className="muted">탐지 시각</span><span className="mono">{formatTime(t.detected_at)}</span>
+        <span className="muted">발생 구간</span><span className="mono">{formatTime(d.first_event_time)} ~ {formatTime(d.last_event_time)}</span>
+        <span className="muted">이벤트 수</span><span>{t.event_count ?? '-'}건</span>
+      </div>
+      <pre className="code" style={{ maxHeight: 240, overflow: 'auto' }}>{d.logs?.length
+        ? d.logs.map((l) => `${formatTime(l.event_time)}  ${l.raw_message ?? `${l.host_name ?? ''} ${l.event_type_code ?? ''} (원문 숨김)`}`).join('\n')
+        : '관련 로그가 없습니다.'}</pre>
+    </div>
+  )
+}
 
 export default function AlertsPage() {
   const [filter, setFilter] = useState('all')          // all | NEW | ACK | RESOLVED | fp
@@ -28,6 +61,7 @@ export default function AlertsPage() {
   const [list, setList] = useState({ content: [], total: 0 })
   const [summary, setSummary] = useState(null)
   const [error, setError] = useState('')
+  const [open, setOpen] = useState(null)   // 상세를 펼친 alert_id
 
   async function load() {
     const q = new URLSearchParams()
@@ -129,22 +163,26 @@ export default function AlertsPage() {
               {list.content.map((a) => {
                 const st = STATES[a.status]
                 return (
-                  <tr key={a.alert_id} className={a.is_false_positive ? 'fp' : undefined}>
+                  <Fragment key={a.alert_id}>
+                  <tr className={a.is_false_positive ? 'fp' : undefined}>
                     <td className="mono">{a.alert_no}</td>
                     <td className="mono">{formatTime(a.created_at)}</td>
                     <td><span className={`b ${sev(a.severity).cls}`}>{sev(a.severity).label}</span></td>
                     <td style={{ whiteSpace: 'normal', minWidth: 260 }}>
-                      <div>{a.title}</div>
+                      <div>{withTarget(a)}</div>
                       <div className="muted small">규칙: <a href="#rules">{a.rule_name ?? '-'}</a>
-                        {a.threat_id != null && <> · 위협: <a href={`#analysis?threat=${a.threat_id}`}>{a.threat_no}</a></>}</div>
+                        {a.threat_id != null && <> · 위협: <a href={`#analysis?threat=${a.threat_id}`}>{a.threat_no}</a>
+                          {' '}<button type="button" className="btn sm" aria-expanded={open === a.alert_id} onClick={() => setOpen(open === a.alert_id ? null : a.alert_id)}>{open === a.alert_id ? '상세 접기' : '상세 보기'}</button></>}</div>
                     </td>
                     <td><span className={`b ${st.cls}`}>{st.label}</span></td>
                     <td>{a.is_false_positive && <span className="b info">오탐</span>}</td>
-                    <td style={{ textAlign: 'right' }}>
+                    <td className="act" style={{ textAlign: 'right' }}>
                       {st.next && <><button className="btn sm" onClick={() => advance(a)}>{st.nextLabel}</button>{' '}</>}
                       <button className="btn sm" onClick={() => toggleFp(a)}>{a.is_false_positive ? '오탐 해제' : '오탐 지정'}</button>
                     </td>
                   </tr>
+                  {open === a.alert_id && <tr><td colSpan={7} style={{ whiteSpace: 'normal', background: 'var(--bg-deep)' }}><AlertDetail a={a} /></td></tr>}
+                  </Fragment>
                 )
               })}
               {!list.content.length && <tr><td colSpan={7} className="muted">조건에 맞는 경보가 없습니다.</td></tr>}

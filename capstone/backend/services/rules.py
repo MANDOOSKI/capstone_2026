@@ -239,7 +239,7 @@ def delete_rule(conn, rule_id):
     rule = _find(conn, rule_id, lock=True)
     before = to_response(rule)
     conn.execute(
-        "UPDATE detection_rule SET deleted_at = now(), updated_by = %s, updated_at = now() WHERE rule_id = %s",
+        "UPDATE detection_rule SET deleted_at = now(), is_active = FALSE, updated_by = %s, updated_at = now() WHERE rule_id = %s",
         (current_user_id(conn), rule_id),
     )
     audit(conn, MENU, AUDIT_DELETE, TABLE, rule_id, before, None, f"탐지 규칙 삭제: {rule['name']}")

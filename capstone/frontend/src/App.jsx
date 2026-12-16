@@ -204,7 +204,7 @@ export default function App() {
               <span className="muted small">{a.alert_no}</span>
               <button type="button" className="toast-x" aria-label="팝업 닫기" onClick={() => closeToast(a.alert_id)}>✕</button>
             </div>
-            <div className="toast-title">{a.title}</div>
+            <div className="toast-title">{a.title}{a.source_target_name && ` (${a.source_target_name})`}</div>
             <div className="small">
               <a href="#alerts" onClick={() => closeToast(a.alert_id)}>경보 관리</a>
               {a.threat_id != null && <> · <a href={`#analysis?threat=${a.threat_id}`} onClick={() => closeToast(a.alert_id)}>위협 상세</a></>}
