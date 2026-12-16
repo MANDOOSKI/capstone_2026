@@ -6,10 +6,10 @@
 
 ```bash
 sha256sum -c siren-<버전>-<os>.tar.gz.sha256                 # 해시 확인 (별도 경로로 받은 값과 비교)
-sudo tar -xzf siren-<버전>-<os>.tar.gz -C /root              # 위치는 어디든 됨, /root 권장
-#   Rocky minimal 처럼 tar 가 없으면: sudo python3 -m tarfile -e siren-<버전>-<os>.tar.gz /root/
-sudo /root/siren-<버전>-<os>/install.sh                      # 대화형 ([1/9]~[9/9] 단계 표시)
-sudo /root/siren-<버전>-<os>/install.sh --config answers.env # 답변 파일 (예: deploy/answers.env.example)
+tar -xzf siren-<버전>-<os>.tar.gz                           # 번들을 둔 폴더에서 실행, 위치는 어디든 됨
+#   Rocky minimal 처럼 tar 가 없으면: python3 -m tarfile -e siren-<버전>-<os>.tar.gz .
+sudo ./siren-<버전>-<os>/install.sh                         # 대화형 ([1/9]~[9/9] 단계 표시)
+sudo ./siren-<버전>-<os>/install.sh --config answers.env # 답변 파일 (예: deploy/answers.env.example)
 ```
 
 - 설치 로그는 설치기가 직접 `/var/log/siren-install.log` (0600) 에 남깁니다. `sudo ./install.sh | tee ...` 처럼
