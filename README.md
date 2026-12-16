@@ -15,6 +15,8 @@ SIREN은 **서버 한 대에 설치해서 로그 수집부터 탐지, 경보, �
 
 릴리즈: [v1.1](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.1) (Suricata 연동) → [v1.2](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.2) (OPNsense · 웹에서 파싱 규칙 편집) → [v1.3](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.3) (원문 조건 규칙 · 목록 개선) → [v1.4](https://github.com/MANDOOSKI/capstone_2026/releases/tag/v1.4) (새 경보 팝업 · 반복 공격 묶음)
 
+문서: [문서 개요 및 사용자 매뉴얼 (docx)](capstone/docs/SIREN_문서개요_사용자매뉴얼.docx)
+
 ## 목차
 
 1. [시연 영상](#시연-영상)
@@ -221,5 +223,5 @@ capstone/
 │   └── tests/       pytest (실제 PostgreSQL)
 ├── frontend/        React 19 + Vite 화면
 ├── deploy/          install.sh · systemd · nginx · rsyslog · 설치 설명서
-└── docs/            기술명세 · README 이미지 · 시연 영상
+└── docs/            기술명세 · 문서 개요 및 사용자 매뉴얼 · README 이미지 · 시연 영상
 ```
